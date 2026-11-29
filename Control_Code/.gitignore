@@ -1,0 +1,8 @@
+# Visual Studio local cache folder (locked while VS is open, never needs to be saved)
+.vs/
+# Compiled output folders
+bin/
+obj/
+# Per-user settings files
+*.user
+*.suo
