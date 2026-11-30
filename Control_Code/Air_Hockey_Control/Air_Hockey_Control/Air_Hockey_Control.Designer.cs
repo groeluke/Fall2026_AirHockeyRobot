@@ -29,8 +29,6 @@
         private void InitializeComponent()
         {
             StatusLabel = new Label();
-            ComListBox = new ListBox();
-            PortsComboBox = new ComboBox();
             Move90Button = new Button();
             MoveFullRangeButton = new Button();
             Servo2TrackBar = new TrackBar();
@@ -41,6 +39,7 @@
             MainPictureBox = new PictureBox();
             ConnectButton = new Button();
             SendCheckBox = new CheckBox();
+            FeedUpDown = new NumericUpDown();
             ((System.ComponentModel.ISupportInitialize)Servo2TrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize)Servo1TrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize)MainPictureBox).BeginInit();
@@ -54,22 +53,6 @@
             StatusLabel.Size = new Size(59, 25);
             StatusLabel.TabIndex = 21;
             StatusLabel.Text = "label1";
-            // 
-            // ComListBox
-            // 
-            ComListBox.FormattingEnabled = true;
-            ComListBox.Location = new Point(188, 333);
-            ComListBox.Name = "ComListBox";
-            ComListBox.Size = new Size(236, 54);
-            ComListBox.TabIndex = 20;
-            // 
-            // PortsComboBox
-            // 
-            PortsComboBox.FormattingEnabled = true;
-            PortsComboBox.Location = new Point(12, 333);
-            PortsComboBox.Name = "PortsComboBox";
-            PortsComboBox.Size = new Size(170, 33);
-            PortsComboBox.TabIndex = 19;
             // 
             // Move90Button
             // 
@@ -140,7 +123,7 @@
             // 
             // ConnectButton
             // 
-            ConnectButton.Location = new Point(198, 391);
+            ConnectButton.Location = new Point(12, 358);
             ConnectButton.Name = "ConnectButton";
             ConnectButton.Size = new Size(121, 49);
             ConnectButton.TabIndex = 22;
@@ -152,21 +135,27 @@
             SendCheckBox.AutoSize = true;
             SendCheckBox.Location = new Point(457, 341);
             SendCheckBox.Name = "SendCheckBox";
-            SendCheckBox.Size = new Size(121, 29);
+            SendCheckBox.Size = new Size(169, 29);
             SendCheckBox.TabIndex = 23;
-            SendCheckBox.Text = "checkBox1";
+            SendCheckBox.Text = " Send Check Box";
             SendCheckBox.UseVisualStyleBackColor = true;
+            // 
+            // FeedUpDown
+            // 
+            FeedUpDown.Location = new Point(457, 376);
+            FeedUpDown.Name = "FeedUpDown";
+            FeedUpDown.Size = new Size(158, 31);
+            FeedUpDown.TabIndex = 24;
             // 
             // Air_Hockey_Control
             // 
             AutoScaleDimensions = new SizeF(10F, 25F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(800, 450);
+            Controls.Add(FeedUpDown);
             Controls.Add(SendCheckBox);
             Controls.Add(ConnectButton);
             Controls.Add(StatusLabel);
-            Controls.Add(ComListBox);
-            Controls.Add(PortsComboBox);
             Controls.Add(Move90Button);
             Controls.Add(MoveFullRangeButton);
             Controls.Add(Servo2TrackBar);
@@ -187,8 +176,6 @@
         #endregion
 
         private Label StatusLabel;
-        private ListBox ComListBox;
-        private ComboBox PortsComboBox;
         private Button Move90Button;
         private Button MoveFullRangeButton;
         private TrackBar Servo2TrackBar;
@@ -199,5 +186,6 @@
         private PictureBox MainPictureBox;
         private Button ConnectButton;
         private CheckBox SendCheckBox;
+        private NumericUpDown FeedUpDown;
     }
 }
