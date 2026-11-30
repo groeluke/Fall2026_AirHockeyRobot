@@ -1,6 +1,6 @@
 ﻿namespace Air_Hockey_Control
 {
-    partial class Form1
+    partial class Air_Hockey_Control
     {
         /// <summary>
         ///  Required designer variable.

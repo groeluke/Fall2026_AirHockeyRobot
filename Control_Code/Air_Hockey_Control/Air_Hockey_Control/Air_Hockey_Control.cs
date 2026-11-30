@@ -1,8 +1,8 @@
 namespace Air_Hockey_Control
 {
-    public partial class Form1 : Form
+    public partial class Air_Hockey_Control : Form
     {
-        public Form1()
+        public Air_Hockey_Control()
         {
             InitializeComponent();
         }
