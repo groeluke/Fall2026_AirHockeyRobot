@@ -28,6 +28,7 @@
         /// </summary>
         private void InitializeComponent()
         {
+            components = new System.ComponentModel.Container();
             StatusLabel = new Label();
             Move90Button = new Button();
             MoveFullRangeButton = new Button();
@@ -40,9 +41,11 @@
             ConnectButton = new Button();
             SendCheckBox = new CheckBox();
             FeedUpDown = new NumericUpDown();
+            StatusTimer = new System.Windows.Forms.Timer(components);
             ((System.ComponentModel.ISupportInitialize)Servo2TrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize)Servo1TrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize)MainPictureBox).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)FeedUpDown).BeginInit();
             SuspendLayout();
             // 
             // StatusLabel
@@ -62,6 +65,7 @@
             Move90Button.TabIndex = 18;
             Move90Button.Text = "Move 90°";
             Move90Button.UseVisualStyleBackColor = true;
+            Move90Button.Click += GoHome_Click;
             // 
             // MoveFullRangeButton
             // 
@@ -71,6 +75,7 @@
             MoveFullRangeButton.TabIndex = 17;
             MoveFullRangeButton.Text = "Full Range";
             MoveFullRangeButton.UseVisualStyleBackColor = true;
+            MoveFullRangeButton.Click += Stop_Click;
             // 
             // Servo2TrackBar
             // 
@@ -112,6 +117,7 @@
             ExitButton.TabIndex = 12;
             ExitButton.Text = "Exit";
             ExitButton.UseVisualStyleBackColor = true;
+            ExitButton.Click += ExitButton_Click;
             // 
             // MainPictureBox
             // 
@@ -120,6 +126,8 @@
             MainPictureBox.Size = new Size(548, 316);
             MainPictureBox.TabIndex = 11;
             MainPictureBox.TabStop = false;
+            MainPictureBox.Paint += MainPictureBox_Paint;
+            MainPictureBox.MouseMove += MainPictureBox_MouseMove;
             // 
             // ConnectButton
             // 
@@ -129,6 +137,7 @@
             ConnectButton.TabIndex = 22;
             ConnectButton.Text = "Connect";
             ConnectButton.UseVisualStyleBackColor = true;
+            ConnectButton.Click += ConnectButton_Click;
             // 
             // SendCheckBox
             // 
@@ -139,6 +148,7 @@
             SendCheckBox.TabIndex = 23;
             SendCheckBox.Text = " Send Check Box";
             SendCheckBox.UseVisualStyleBackColor = true;
+            SendCheckBox.CheckedChanged += SendCheckBox_Changed;
             // 
             // FeedUpDown
             // 
@@ -146,6 +156,11 @@
             FeedUpDown.Name = "FeedUpDown";
             FeedUpDown.Size = new Size(158, 31);
             FeedUpDown.TabIndex = 24;
+            // 
+            // StatusTimer
+            // 
+            StatusTimer.Interval = 50;
+            StatusTimer.Tick += StatusTimer_Tick;
             // 
             // Air_Hockey_Control
             // 
@@ -169,6 +184,7 @@
             ((System.ComponentModel.ISupportInitialize)Servo2TrackBar).EndInit();
             ((System.ComponentModel.ISupportInitialize)Servo1TrackBar).EndInit();
             ((System.ComponentModel.ISupportInitialize)MainPictureBox).EndInit();
+            ((System.ComponentModel.ISupportInitialize)FeedUpDown).EndInit();
             ResumeLayout(false);
             PerformLayout();
         }
@@ -187,5 +203,6 @@
         private Button ConnectButton;
         private CheckBox SendCheckBox;
         private NumericUpDown FeedUpDown;
+        private System.Windows.Forms.Timer StatusTimer;
     }
 }

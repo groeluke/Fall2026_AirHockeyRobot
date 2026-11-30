@@ -42,26 +42,19 @@ namespace Air_Hockey_Control
             FeedUpDown.Minimum = 60;                 // slowest feed, degrees per minute
             FeedUpDown.Maximum = 3000;               // fastest feed allowed
             FeedUpDown.Value = 600;                  // safe starting speed
-
-            ConnectButton.Click += ConnectButton_Click;            // wire up Connect
-            SendCheckBox.CheckedChanged += SendCheckBox_Changed;   // wire up the Send box
-            Move90Button.Click += GoHome_Click;                    // wire up Go Home
-            MoveFullRangeButton.Click += Stop_Click;               // wire up Stop
-            ExitButton.Click += (s, e) => Close();                 // Exit closes the window
-            MainPictureBox.Paint += MainPictureBox_Paint;          // draw the table and arms
-            MainPictureBox.MouseMove += MainPictureBox_MouseMove;  // mouse sets the target
             MainPictureBox.MouseLeave += (s, e) => { wantX = headX; wantY = headY; };  // mouse left: hold
 
             pose = FiveBar.Solve(HomeX, HomeY);      // work out the home pose
             ShowAngles();                            // show it on the labels and sliders
             StatusLabel.Text = "Not connected. Send is OFF.";      // starting message
 
-            timer.Interval = 50;                     // tick every 50 ms
-            timer.Tick += Timer_Tick;                // run Timer_Tick on each tick
             timer.Start();                           // start ticking
         }
 
-        void MainPictureBox_Click(object sender, EventArgs e) { }  // designer needs this to exist
+        void ExitButton_Click(object sender, EventArgs e)      // Exit button pressed
+        {
+            Close();                                 // close the window
+        }
 
         void ConnectButton_Click(object sender, EventArgs e)       // Connect button pressed
         {
@@ -82,7 +75,7 @@ namespace Air_Hockey_Control
         {
             if (SendCheckBox.Checked && !connected)  // ticked but not connected yet
             {
-                ConnectButton_Click(null, null);     // try to connect first
+                ConnectButton_Click(this, EventArgs.Empty);    // call the connect handler without passing nulls
                 if (!connected) SendCheckBox.Checked = false;      // still not connected, untick again
             }
             wantX = headX; wantY = headY;            // forget old mouse target so nothing jumps
@@ -173,9 +166,11 @@ namespace Air_Hockey_Control
         {
             Graphics g = e.Graphics;                 // the drawing surface
             g.Clear(Color.White);                    // white background
-            g.DrawRectangle(Pens.Gray,               // gray box = allowed head zone
-                ToScreen(-FiveBar.ZoneX, FiveBar.ZoneYMax).X, ToScreen(-FiveBar.ZoneX, FiveBar.ZoneYMax).Y,
-                2 * FiveBar.ZoneX * Scale(), (FiveBar.ZoneYMax - FiveBar.ZoneYMin) * Scale());
+            g.DrawRectangle(Pens.Gray,                                       // gray box = allowed head zone
+                 ToScreen(-FiveBar.ZoneX, FiveBar.ZoneYMax).X,                // left edge in pixels
+                 ToScreen(-FiveBar.ZoneX, FiveBar.ZoneYMax).Y,                // top edge in pixels
+                 (float)(2 * FiveBar.ZoneX * Scale()),                        // width in pixels, as a float
+                 (float)((FiveBar.ZoneYMax - FiveBar.ZoneYMin) * Scale()));   // height in pixels, as a float
             g.DrawLine(Pens.Red, ToScreen(-30, 0), ToScreen(30, 0));   // red line = goal line (y = 0)
             if (pose == null || pose.Status != "OK") return;           // nothing more to draw
             PointF sl = ToScreen(-FiveBar.Spacing / 2, 0);   // left servo spot
@@ -188,6 +183,11 @@ namespace Air_Hockey_Control
             g.DrawLine(Pens.Green, sr, er);          // right upper arm
             g.DrawLine(Pens.Green, er, h);           // right forearm
             g.FillEllipse(Brushes.Black, h.X - 6, h.Y - 6, 12, 12);    // head dot
+        }
+
+        private void StatusTimer_Tick(object sender, EventArgs e)
+        {
+
         }
     }
 
@@ -265,7 +265,7 @@ namespace Air_Hockey_Control
         }
     }
 
-    // ======================= MACH3 LINK =======================
+    // MACH3 LINK
     public static class ComHelper
     {
         [DllImport("oleaut32.dll")]                  // Windows function: find a running COM program
@@ -289,7 +289,7 @@ namespace Air_Hockey_Control
 
     public class Mach3Link
     {
-        dynamic scripter;                            // Mach3 script object (type checked at run time)
+        dynamic? scripter;                            // Mach3 script object (type checked at run time)
 
         public void Connect()                        // attach to the running Mach3
         {
@@ -299,14 +299,14 @@ namespace Air_Hockey_Control
 
         public bool IsMoving()                       // true while Mach3 is still moving
         {
-            return Convert.ToInt32(scripter.IsMoving()) != 0;      // 0 means stopped
+            return Convert.ToInt32(scripter?.IsMoving()) != 0;      // 0 means stopped
         }
 
         public void MoveTo(double left, double right, double feed) // send one move
         {
             string line = string.Format(CultureInfo.InvariantCulture,
                 "G1 X{0:0.00} Y{1:0.00} F{2:0}", left, right, feed);   // e.g. "G1 X133.17 Y46.83 F600"
-            scripter.Code(line);                     // tell Mach3 to run it
+            scripter?.Code(line);                     // tell Mach3 to run it
         }
     }
 }
