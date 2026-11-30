@@ -39,6 +39,8 @@
             Servo1TrackBar = new TrackBar();
             ExitButton = new Button();
             MainPictureBox = new PictureBox();
+            ConnectButton = new Button();
+            SendCheckBox = new CheckBox();
             ((System.ComponentModel.ISupportInitialize)Servo2TrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize)Servo1TrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize)MainPictureBox).BeginInit();
@@ -71,18 +73,18 @@
             // 
             // Move90Button
             // 
-            Move90Button.Location = new Point(667, 278);
+            Move90Button.Location = new Point(667, 289);
             Move90Button.Name = "Move90Button";
-            Move90Button.Size = new Size(121, 49);
+            Move90Button.Size = new Size(121, 46);
             Move90Button.TabIndex = 18;
             Move90Button.Text = "Move 90°";
             Move90Button.UseVisualStyleBackColor = true;
             // 
             // MoveFullRangeButton
             // 
-            MoveFullRangeButton.Location = new Point(667, 333);
+            MoveFullRangeButton.Location = new Point(667, 341);
             MoveFullRangeButton.Name = "MoveFullRangeButton";
-            MoveFullRangeButton.Size = new Size(121, 49);
+            MoveFullRangeButton.Size = new Size(121, 46);
             MoveFullRangeButton.TabIndex = 17;
             MoveFullRangeButton.Text = "Full Range";
             MoveFullRangeButton.UseVisualStyleBackColor = true;
@@ -121,9 +123,9 @@
             // 
             // ExitButton
             // 
-            ExitButton.Location = new Point(667, 388);
+            ExitButton.Location = new Point(667, 391);
             ExitButton.Name = "ExitButton";
-            ExitButton.Size = new Size(121, 49);
+            ExitButton.Size = new Size(121, 46);
             ExitButton.TabIndex = 12;
             ExitButton.Text = "Exit";
             ExitButton.UseVisualStyleBackColor = true;
@@ -135,13 +137,33 @@
             MainPictureBox.Size = new Size(548, 316);
             MainPictureBox.TabIndex = 11;
             MainPictureBox.TabStop = false;
-            MainPictureBox.Click += this.MainPictureBox_Click;
+            // 
+            // ConnectButton
+            // 
+            ConnectButton.Location = new Point(198, 391);
+            ConnectButton.Name = "ConnectButton";
+            ConnectButton.Size = new Size(121, 49);
+            ConnectButton.TabIndex = 22;
+            ConnectButton.Text = "Connect";
+            ConnectButton.UseVisualStyleBackColor = true;
+            // 
+            // SendCheckBox
+            // 
+            SendCheckBox.AutoSize = true;
+            SendCheckBox.Location = new Point(457, 341);
+            SendCheckBox.Name = "SendCheckBox";
+            SendCheckBox.Size = new Size(121, 29);
+            SendCheckBox.TabIndex = 23;
+            SendCheckBox.Text = "checkBox1";
+            SendCheckBox.UseVisualStyleBackColor = true;
             // 
             // Air_Hockey_Control
             // 
             AutoScaleDimensions = new SizeF(10F, 25F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(800, 450);
+            Controls.Add(SendCheckBox);
+            Controls.Add(ConnectButton);
             Controls.Add(StatusLabel);
             Controls.Add(ComListBox);
             Controls.Add(PortsComboBox);
@@ -175,5 +197,7 @@
         private TrackBar Servo1TrackBar;
         private Button ExitButton;
         private PictureBox MainPictureBox;
+        private Button ConnectButton;
+        private CheckBox SendCheckBox;
     }
 }
