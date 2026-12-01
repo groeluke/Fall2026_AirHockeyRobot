@@ -142,7 +142,7 @@
             // SendCheckBox
             // 
             SendCheckBox.AutoSize = true;
-            SendCheckBox.Location = new Point(457, 341);
+            SendCheckBox.Location = new Point(373, 334);
             SendCheckBox.Name = "SendCheckBox";
             SendCheckBox.Size = new Size(169, 29);
             SendCheckBox.TabIndex = 23;
@@ -152,7 +152,7 @@
             // 
             // FeedUpDown
             // 
-            FeedUpDown.Location = new Point(457, 376);
+            FeedUpDown.Location = new Point(373, 368);
             FeedUpDown.Name = "FeedUpDown";
             FeedUpDown.Size = new Size(158, 31);
             FeedUpDown.TabIndex = 24;
