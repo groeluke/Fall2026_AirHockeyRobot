@@ -4,9 +4,10 @@
 *https://github.com/groeluke/Fall2026_AirHockeyRobot.git
 */
 using System;                                        // basic types and math
+using System.Collections.Generic;                    // List<byte>
 using System.Drawing;                                // colors, points, drawing
 using System.Globalization;                          // makes numbers use a "." decimal point
-using System.Runtime.InteropServices;                // lets us call Windows COM functions
+using System.IO.Ports;                               // SerialPort (if unknown, add the NuGet package System.IO.Ports)
 using System.Windows.Forms;                          // form controls
 
 namespace Air_Hockey_Control
@@ -21,7 +22,7 @@ namespace Air_Hockey_Control
         double headX = HomeX, headY = HomeY;         // where the head is now
         double wantX = HomeX, wantY = HomeY;         // where the mouse wants the head
         ArmPose pose;                                // current arm angles and elbow spots
-        Mach3Link mach = new Mach3Link();            // our link to Mach3
+        PicLink pic = new PicLink();                 // our link to the PIC
         bool connected = false;                      // true once Connect worked
         System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();  // ticks every 50 ms
         public Air_Hockey_Control()                  // runs when the form is created
@@ -36,12 +37,12 @@ namespace Air_Hockey_Control
             Servo1TrackBar.Maximum = 360;            // allow angles up to 360
             Servo2TrackBar.Minimum = -180;           // same range for servo 2
             Servo2TrackBar.Maximum = 360;            // same range for servo 2
-            ConnectButton.Text = "Connect to Mach3"; // button caption
-            SendCheckBox.Text = "Send moves to Mach3";   // box caption
+            ConnectButton.Text = "Connect to PIC";   // button caption
+            SendCheckBox.Text = "Send moves to PIC"; // box caption
             SendCheckBox.Checked = false;            // always starts OFF for safety
-            FeedUpDown.Minimum = 60;                 // slowest feed, degrees per minute
+            FeedUpDown.Minimum = 1100;               // slowest feed the PIC can make, degrees per minute
             FeedUpDown.Maximum = 3000;               // fastest feed allowed
-            FeedUpDown.Value = 600;                  // safe starting speed
+            FeedUpDown.Value = 1200;                 // safe starting speed
             MainPictureBox.MouseLeave += (s, e) => { wantX = headX; wantY = headY; };  // mouse left: hold
 
             pose = FiveBar.Solve(HomeX, HomeY);      // work out the home pose
@@ -60,9 +61,9 @@ namespace Air_Hockey_Control
         {
             try                                      // catch errors so the app doesn't crash
             {
-                mach.Connect();                      // attach to Mach3
+                string name = pic.Connect();         // find the PIC on a COM port
                 connected = true;                    // remember it worked
-                StatusLabel.Text = "Connected to Mach3.";          // tell the user
+                StatusLabel.Text = "Connected to PIC on " + name;  // tell the user
             }
             catch (Exception ex)                     // something went wrong
             {
@@ -78,6 +79,7 @@ namespace Air_Hockey_Control
                 ConnectButton_Click(this, EventArgs.Empty);    // call the connect handler without passing nulls
                 if (!connected) SendCheckBox.Checked = false;      // still not connected, untick again
             }
+            if (SendCheckBox.Checked) pic.SetReference(pose.LeftDeg, pose.RightDeg);   // arm must really be at this pose now
             wantX = headX; wantY = headY;            // forget old mouse target so nothing jumps
         }
 
@@ -88,7 +90,8 @@ namespace Air_Hockey_Control
 
         void Stop_Click(object sender, EventArgs e)      // Stop pressed
         {
-            SendCheckBox.Checked = false;            // stop sending to Mach3
+            if (connected) pic.Stop();               // stop the pulses first
+            SendCheckBox.Checked = false;            // stop sending to the PIC
             wantX = headX; wantY = headY;            // hold the head where it is
             StatusLabel.Text = "Stopped. Send is OFF.";    // tell the user
         }
@@ -113,7 +116,13 @@ namespace Air_Hockey_Control
 
         void Timer_Tick(object sender, EventArgs e)  // runs every 50 ms
         {
-            if (SendCheckBox.Checked && connected && mach.IsMoving()) return;  // wait for Mach3 to finish
+            if (SendCheckBox.Checked && connected && pic.IsMoving()) return;   // wait for the PIC to finish
+
+            if (pic.LastError != "")                 // the PIC reported a problem
+            {
+                StatusLabel.Text = pic.LastError;    // show it
+                pic.LastError = "";                  // clear it so it shows once
+            }
 
             double dx = wantX - headX, dy = wantY - headY;     // distance to the target
             double dist = Math.Sqrt(dx * dx + dy * dy);        // straight-line distance
@@ -141,14 +150,14 @@ namespace Air_Hockey_Control
 
             if (SendCheckBox.Checked && connected)   // sending is on
             {
-                try                                  // catch Mach3 errors
+                try                                  // catch PIC errors
                 {
-                    mach.MoveTo(pose.LeftDeg, pose.RightDeg, (double)FeedUpDown.Value);  // send the move
+                    pic.MoveTo(pose.LeftDeg, pose.RightDeg, (double)FeedUpDown.Value);  // send the move
                 }
-                catch (Exception ex)                 // Mach3 call failed
+                catch (Exception ex)                 // the send failed
                 {
                     SendCheckBox.Checked = false;    // turn sending off
-                    StatusLabel.Text = "Mach3 error: " + ex.Message;   // show why
+                    StatusLabel.Text = "PIC error: " + ex.Message;     // show why
                 }
             }
             MainPictureBox.Invalidate();             // redraw the picture
@@ -188,6 +197,12 @@ namespace Air_Hockey_Control
         private void StatusTimer_Tick(object sender, EventArgs e)
         {
 
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)    // runs when the window closes
+        {
+            pic.Close();                             // close the serial port
+            base.OnFormClosed(e);                    // normal closing
         }
     }
 
@@ -265,48 +280,128 @@ namespace Air_Hockey_Control
         }
     }
 
-    // MACH3 LINK
-    public static class ComHelper
+    // PIC LINK (serial port to the PIC that makes the step and direction pulses)
+    public class PicLink
     {
-        [DllImport("oleaut32.dll")]                  // Windows function: find a running COM program
-        static extern int GetActiveObject(ref Guid clsid, IntPtr reserved,
-            [MarshalAs(UnmanagedType.IUnknown)] out object obj);
+        public const double PulsesPerRev = 10000.0;                // drive pulses per motor turn (inferred, confirm with the turn test)
+        const double PulsesPerDeg = PulsesPerRev / 360.0;          // pulses for one degree
+        public int LeftSign = 1;                                   // set to -1 if the left motor turns the wrong way
+        public int RightSign = 1;                                  // set to -1 if the right motor turns the wrong way
+        public string LastError = "";                              // newest error text from the PIC
 
-        [DllImport("ole32.dll")]                     // Windows function: turn a name into an id number
-        static extern int CLSIDFromProgID([MarshalAs(UnmanagedType.LPWStr)] string progId, out Guid clsid);
+        SerialPort? port;                                          // the open port, null when not connected
+        List<byte> rx = new List<byte>();                          // received bytes not decoded yet
+        bool leftBusy, rightBusy;                                  // true until the PIC says the move is done
+        double refLeft, refRight;                                  // angles that count as zero pulses
+        int sentLeft, sentRight;                                   // pulses already sent since the reference
+        int lastPr2 = -1;                                          // last rate value sent to the PIC
 
-        public static object GetRunning(string progId)
+        public string Connect()                                    // find the PIC by its identity reply
         {
-            Guid clsid;                              // place for the id number
-            if (CLSIDFromProgID(progId, out clsid) != 0)           // nonzero means name not found
-                throw new Exception("Program id not found: " + progId);   // say what failed
-            object obj;                              // place for the running program
-            if (GetActiveObject(ref clsid, IntPtr.Zero, out obj) != 0)    // nonzero means not running
-                throw new Exception("Mach3 is not running.");     // tell the user to start Mach3
-            return obj;                              // hand it back
+            foreach (string name in SerialPort.GetPortNames())     // try every COM port
+            {
+                try
+                {
+                    SerialPort p = new SerialPort(name, 9600, Parity.None, 8, StopBits.One);  // same link as Lab 8
+                    p.ReadTimeout = 100;                           // don't hang on reads
+                    p.WriteTimeout = 250;                          // don't hang on writes
+                    p.Open();                                      // open the port
+                    p.DiscardInBuffer();                           // throw away old bytes
+                    p.Write(new byte[] { 0x24, 0x49, 0x00 }, 0, 3);   // identity request
+                    System.Threading.Thread.Sleep(300);            // give the PIC time to answer
+                    byte[] reply = new byte[p.BytesToRead];        // room for the answer
+                    p.Read(reply, 0, reply.Length);                // read it
+                    if (BitConverter.ToString(reply).Contains("24-49-02-33-75"))   // the PIC's identity reply
+                    {
+                        port = p;                                  // keep this port
+                        rx.Clear(); lastPr2 = -1;                  // fresh start
+                        return name;                               // tell the form which port
+                    }
+                    p.Close();                                     // not the PIC, close it
+                }
+                catch { }                                          // port busy or missing, try the next
+            }
+            throw new Exception("PIC not found on any COM port");  // nothing answered
         }
-    }
 
-    public class Mach3Link
-    {
-        dynamic? scripter;                            // Mach3 script object (type checked at run time)
-
-        public void Connect()                        // attach to the running Mach3
+        public void SetReference(double leftDeg, double rightDeg)  // call when the arm is at this pose
         {
-            object app = ComHelper.GetRunning("Mach4.Document");   // Mach3 COM name (unverified)
-            scripter = ((dynamic)app).GetScriptDispatch();         // object that runs commands
+            refLeft = leftDeg; refRight = rightDeg;                // these angles are now zero pulses
+            sentLeft = 0; sentRight = 0;                           // nothing sent yet
         }
 
-        public bool IsMoving()                       // true while Mach3 is still moving
+        public bool IsMoving()                                     // true until both axes report done
         {
-            return Convert.ToInt32(scripter?.IsMoving()) != 0;      // 0 means stopped
+            ReadPackets();                                         // read any replies
+            return leftBusy || rightBusy;                          // still moving?
         }
 
-        public void MoveTo(double left, double right, double feed) // send one move
+        void ReadPackets()                                         // decode replies from the PIC
         {
-            string line = string.Format(CultureInfo.InvariantCulture,
-                "G1 X{0:0.00} Y{1:0.00} F{2:0}", left, right, feed);   // e.g. "G1 X133.17 Y46.83 F600"
-            scripter?.Code(line);                     // tell Mach3 to run it
+            if (port == null) return;                              // not connected
+            int n = port.BytesToRead;                              // how many bytes waiting
+            if (n > 0) { byte[] b = new byte[n]; port.Read(b, 0, n); rx.AddRange(b); }   // add them
+            while (rx.Count >= 3)                                  // need at least '$', command, length
+            {
+                if (rx[0] != 0x24 || rx[2] > 24) { rx.RemoveAt(0); continue; }   // out of step, skip a byte
+                int total = 3 + rx[2];                             // whole packet size
+                if (rx.Count < total) return;                      // wait for the rest
+                if (rx[1] == 0x44 && total == 4)                   // 'D' = move done
+                {
+                    if (rx[3] == 0) leftBusy = false; else rightBusy = false;   // which axis
+                }
+                else if (rx[1] == 0x45 && total == 5)              // 'E' = error
+                {
+                    LastError = "PIC error " + rx[3].ToString("X2") + " " + rx[4].ToString("X2");   // show it
+                    leftBusy = false; rightBusy = false;           // don't wait forever
+                }
+                rx.RemoveRange(0, total);                          // packet used up
+            }
+        }
+
+        void Send(params byte[] bytes)                             // write bytes to the PIC
+        {
+            if (port == null) throw new Exception("PIC not connected");   // safety
+            port.Write(bytes, 0, bytes.Length);                    // send them
+        }
+
+        void SetRate(double feedDegPerMin)                         // choose the pulse rate
+        {
+            double hz = feedDegPerMin / 60.0 * PulsesPerDeg;       // pulses per second wanted
+            int pr2 = (int)Math.Round(125000.0 / hz - 1);          // PIC rate value
+            pr2 = Math.Max(20, Math.Min(255, pr2));                // keep inside what the PIC allows
+            if (pr2 == lastPr2) return;                            // already set
+            Send(0x24, 0x52, 0x01, (byte)pr2);                     // set-rate packet
+            lastPr2 = pr2;                                         // remember it
+        }
+
+        void SendMove(byte axis, int delta)                        // send one signed pulse count
+        {
+            Send(0x24, 0x4D, 0x03, axis, (byte)((delta >> 8) & 0xFF), (byte)(delta & 0xFF));   // move packet
+        }
+
+        public void MoveTo(double leftDeg, double rightDeg, double feed)   // go to these joint angles
+        {
+            SetRate(feed);                                         // set the speed first
+            int tl = (int)Math.Round((leftDeg - refLeft) * PulsesPerDeg) * LeftSign;     // left target in pulses
+            int tr = (int)Math.Round((rightDeg - refRight) * PulsesPerDeg) * RightSign;  // right target in pulses
+            int dl = Math.Max(-32767, Math.Min(32767, tl - sentLeft));    // left pulses still to send
+            int dr = Math.Max(-32767, Math.Min(32767, tr - sentRight));   // right pulses still to send
+            if (dl != 0) { SendMove(0, dl); sentLeft += dl; leftBusy = true; }    // move axis 0
+            if (dr != 0) { SendMove(1, dr); sentRight += dr; rightBusy = true; }  // move axis 1
+        }
+
+        public void Stop()                                         // stop all pulses now
+        {
+            if (port == null) return;                              // nothing to stop
+            Send(0x24, 0x58, 0x00);                                // stop packet
+            leftBusy = false; rightBusy = false;                   // forget the moves
+        }
+
+        public void Close()                                        // close the port
+        {
+            try { port?.Close(); } catch { }                       // ignore errors on close
+            port = null;                                           // not connected now
         }
     }
 }
