@@ -42,6 +42,10 @@
             SendCheckBox = new CheckBox();
             FeedUpDown = new NumericUpDown();
             StatusTimer = new System.Windows.Forms.Timer(components);
+            LeftMinusButton = new Button();
+            LeftPlusButton = new Button();
+            RightMinusButton = new Button();
+            RightPlusButton = new Button();
             ((System.ComponentModel.ISupportInitialize)Servo2TrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize)Servo1TrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize)MainPictureBox).BeginInit();
@@ -131,7 +135,7 @@
             // 
             // ConnectButton
             // 
-            ConnectButton.Location = new Point(12, 358);
+            ConnectButton.Location = new Point(667, 234);
             ConnectButton.Name = "ConnectButton";
             ConnectButton.Size = new Size(121, 49);
             ConnectButton.TabIndex = 22;
@@ -142,7 +146,7 @@
             // SendCheckBox
             // 
             SendCheckBox.AutoSize = true;
-            SendCheckBox.Location = new Point(373, 334);
+            SendCheckBox.Location = new Point(155, 334);
             SendCheckBox.Name = "SendCheckBox";
             SendCheckBox.Size = new Size(169, 29);
             SendCheckBox.TabIndex = 23;
@@ -152,7 +156,7 @@
             // 
             // FeedUpDown
             // 
-            FeedUpDown.Location = new Point(373, 368);
+            FeedUpDown.Location = new Point(155, 368);
             FeedUpDown.Name = "FeedUpDown";
             FeedUpDown.Size = new Size(158, 31);
             FeedUpDown.TabIndex = 24;
@@ -162,11 +166,55 @@
             StatusTimer.Interval = 50;
             StatusTimer.Tick += StatusTimer_Tick;
             // 
+            // LeftMinusButton
+            // 
+            LeftMinusButton.Location = new Point(399, 334);
+            LeftMinusButton.Name = "LeftMinusButton";
+            LeftMinusButton.Size = new Size(112, 34);
+            LeftMinusButton.TabIndex = 25;
+            LeftMinusButton.Text = "Left - 1°";
+            LeftMinusButton.UseVisualStyleBackColor = true;
+            LeftMinusButton.Click += LeftMinusButton_Click;
+            // 
+            // LeftPlusButton
+            // 
+            LeftPlusButton.Location = new Point(399, 374);
+            LeftPlusButton.Name = "LeftPlusButton";
+            LeftPlusButton.Size = new Size(112, 34);
+            LeftPlusButton.TabIndex = 26;
+            LeftPlusButton.Text = "Left + 1°";
+            LeftPlusButton.UseVisualStyleBackColor = true;
+            LeftPlusButton.Click += LeftPlusButton_Click;
+            // 
+            // RightMinusButton
+            // 
+            RightMinusButton.Location = new Point(517, 334);
+            RightMinusButton.Name = "RightMinusButton";
+            RightMinusButton.Size = new Size(112, 34);
+            RightMinusButton.TabIndex = 27;
+            RightMinusButton.Text = "Right - 1°";
+            RightMinusButton.UseVisualStyleBackColor = true;
+            RightMinusButton.Click += RightMinusButton_Click;
+            // 
+            // RightPlusButton
+            // 
+            RightPlusButton.Location = new Point(517, 374);
+            RightPlusButton.Name = "RightPlusButton";
+            RightPlusButton.Size = new Size(112, 34);
+            RightPlusButton.TabIndex = 28;
+            RightPlusButton.Text = "Right + 1°";
+            RightPlusButton.UseVisualStyleBackColor = true;
+            RightPlusButton.Click += RightPlusButton_Click;
+            // 
             // Air_Hockey_Control
             // 
             AutoScaleDimensions = new SizeF(10F, 25F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(800, 450);
+            Controls.Add(RightPlusButton);
+            Controls.Add(RightMinusButton);
+            Controls.Add(LeftPlusButton);
+            Controls.Add(LeftMinusButton);
             Controls.Add(FeedUpDown);
             Controls.Add(SendCheckBox);
             Controls.Add(ConnectButton);
@@ -204,5 +252,9 @@
         private CheckBox SendCheckBox;
         private NumericUpDown FeedUpDown;
         private System.Windows.Forms.Timer StatusTimer;
+        private Button LeftMinusButton;
+        private Button LeftPlusButton;
+        private Button RightMinusButton;
+        private Button RightPlusButton;
     }
 }
