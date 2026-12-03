@@ -13,15 +13,20 @@ namespace Air_Hockey_Control
         const double HomeX = 0;                      // home head x in inches
         const double HomeY = 30;                     // home head y in inches
         const double Step = 0.25;                    // check the path every 0.25 in
-        const double MaxStep = 2.0;                  // never move the head more than 2 in per tick
+        const double MaxStep = 4.0;                  // never move the head more than 4 in per tick
+        const double JogDegrees = 10.0;              // how far each jog button moves a motor
+        const double StraightDeg = 90;               // an arm pointing straight out from the base reads as 0
+        const bool ShowDebug = true;                 // true = show a tick counter in the status label (set false when the mouse works)
 
         double headX = HomeX, headY = HomeY;         // where the head is now
         double wantX = HomeX, wantY = HomeY;         // where the mouse wants the head
         ArmPose pose;                                // current arm angles and elbow spots
         PicLink pic = new PicLink();                 // our link to the PIC
         bool connected = false;                      // true once Connect worked
-        const double JogDegrees = 1.0;               // how far each jog button moves a motor (try 10 to see it easily)
-        System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();  // ticks every 50 ms
+        bool wasSending = false;                     // was the Send box ticked on the last tick?
+        int tickCount = 0;                           // counts timer ticks (for the debug readout)
+        System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();  // ticks every 15 ms
+
         public Air_Hockey_Control()                  // runs when the form is created
         {
             InitializeComponent();                   // builds the controls from the designer file
@@ -37,17 +42,23 @@ namespace Air_Hockey_Control
             ConnectButton.Text = "Connect to PIC";   // button caption
             SendCheckBox.Text = "Send moves to PIC"; // box caption
             SendCheckBox.Checked = false;            // always starts OFF for safety
-            FeedUpDown.Minimum = 1100;               // slowest feed the PIC can make, degrees per minute
-            FeedUpDown.Maximum = 12000;              // fastest feed allowed
-            FeedUpDown.Value = 6000;                 // safe starting speed
-            MainPictureBox.MouseLeave += (s, e) => { wantX = headX; wantY = headY; };  // mouse left: hold
+            FeedUpDown.Minimum = 60;                 // slowest speed the PIC can make, degrees per second
+            FeedUpDown.Maximum = 2500;               // fastest speed allowed
+            FeedUpDown.Value = 300;                  // gentle start (about 50 rpm)
 
             pose = FiveBar.Solve(HomeX, HomeY);      // work out the home pose
             ShowAngles();                            // show it on the labels and sliders
             StatusLabel.Text = "Not connected. Send is OFF.";      // starting message
 
-            timer.Interval = 15;                     // tick every 15 ms
-            timer.Start();                           // start ticking
+            timer.Interval = 15;                                   // tick every 15 ms
+            timer.Tick -= Timer_Tick; timer.Tick += Timer_Tick;    // hook the timer (the -= avoids a double hook)
+            MainPictureBox.MouseMove -= MainPictureBox_MouseMove;  // hook the mouse (the -= avoids a double hook)
+            MainPictureBox.MouseMove += MainPictureBox_MouseMove;
+            MainPictureBox.MouseLeave -= MainPictureBox_MouseLeave;    // hold still when the mouse leaves
+            MainPictureBox.MouseLeave += MainPictureBox_MouseLeave;
+            MainPictureBox.Paint -= MainPictureBox_Paint;          // hook the drawing
+            MainPictureBox.Paint += MainPictureBox_Paint;
+            timer.Start();                                         // start ticking
         }
 
         void ExitButton_Click(object sender, EventArgs e)      // Exit button pressed
@@ -86,6 +97,78 @@ namespace Air_Hockey_Control
             wantX = HomeX; wantY = HomeY;            // set the target to home (moves in short steps)
         }
 
+        void Stop_Click(object sender, EventArgs e)      // Stop pressed
+        {
+            SendCheckBox.Checked = false;            // stop sending moves
+            wantX = headX; wantY = headY;            // hold the head where it is
+            if (!connected) { StatusLabel.Text = "Stopped. Not connected."; return; }   // nothing to stop
+            try
+            {
+                pic.Stop();                          // tell the PIC to stop pulses
+                bool alive = pic.Ping();             // check the PIC still answers
+                if (alive)
+                    StatusLabel.Text = "Stopped. PIC still connected. Send is OFF.";   // all good
+                else
+                {
+                    pic.Close();                     // release the port so Connect works again
+                    connected = false;               // we are not connected
+                    StatusLabel.Text = "Stopped, but the PIC stopped answering. Click Connect.";   // say so
+                }
+            }
+            catch (Exception ex)                     // the stop packet could not be sent
+            {
+                pic.Close();                         // release the port
+                connected = false;                   // not connected
+                StatusLabel.Text = "Stop failed: " + ex.Message + ". Click Connect.";   // show the real reason
+            }
+        }
+
+        void Jog(int axis, double deg)               // move one motor a small amount
+        {
+            try
+            {
+                if (!connected) { StatusLabel.Text = "Connect to the PIC first."; return; }   // need a link
+                if (pic.IsAxisMoving(axis)) { StatusLabel.Text = "That motor is still moving."; return; }   // only block the same motor
+                pic.MoveAxisDegrees(axis, deg, (double)FeedUpDown.Value);   // send the move
+                StatusLabel.Text = "Jog " + (axis == 0 ? "LEFT " : "RIGHT ") + deg + "°";   // tell the user
+            }
+            catch (Exception ex)                     // the send failed
+            {
+                StatusLabel.Text = "Jog failed: " + ex.Message;   // show why
+            }
+        }
+
+        private void LeftMinusButton_Click(object sender, EventArgs e)
+        {
+            Jog(0, -JogDegrees);                     // left motor, reverse
+        }
+
+        private void LeftPlusButton_Click(object sender, EventArgs e)
+        {
+            Jog(0, JogDegrees);                      // left motor, forward
+        }
+
+        private void RightMinusButton_Click(object sender, EventArgs e)
+        {
+            Jog(1, -JogDegrees);                     // right motor, reverse
+        }
+
+        private void RightPlusButton_Click(object sender, EventArgs e)
+        {
+            Jog(1, JogDegrees);                      // right motor, forward
+        }
+
+        private void BothPlusButton_Click(object sender, EventArgs e)
+        {
+            if (!connected || pic.IsMoving()) { StatusLabel.Text = "Not connected, or still moving."; return; }   // one pair of moves at a time
+            pic.MoveBothDegrees(JogDegrees, JogDegrees, (double)FeedUpDown.Value);   // both forward
+        }
+
+        private void BothMinusButton_Click(object sender, EventArgs e)
+        {
+            if (!connected || pic.IsMoving()) { StatusLabel.Text = "Not connected, or still moving."; return; }   // one pair of moves at a time
+            pic.MoveBothDegrees(-JogDegrees, -JogDegrees, (double)FeedUpDown.Value);   // both reverse
+        }
 
         float Scale()                                // pixels per inch for drawing
         {
@@ -98,7 +181,7 @@ namespace Air_Hockey_Control
             return new PointF((float)(MainPictureBox.Width / 2.0 + x * s), (float)((42 - y) * s));
         }
 
-        void MainPictureBox_MouseMove(object sender, MouseEventArgs e)   // mouse moved over the table
+        void MainPictureBox_MouseMove(object? sender, MouseEventArgs e)   // mouse moved over the table
         {
             float s = Scale();                       // pixels per inch
             double x = (e.X - MainPictureBox.Width / 2.0) / s;    // pixel x to inches
@@ -107,8 +190,19 @@ namespace Air_Hockey_Control
             wantY = Math.Max(FiveBar.ZoneYMin, Math.Min(FiveBar.ZoneYMax, y));    // keep y inside the zone
         }
 
-        void Timer_Tick(object sender, EventArgs e)  // runs every 50 ms
+        void MainPictureBox_MouseLeave(object? sender, EventArgs e)   // mouse left the picture
         {
+            wantX = headX; wantY = headY;            // hold the head where it is
+        }
+
+        void Timer_Tick(object? sender, EventArgs e)  // runs every 15 ms
+        {
+            if (ShowDebug)                           // debug readout
+                StatusLabel.Text = "tick " + (++tickCount) + "  want " + wantX.ToString("0.0") + "," + wantY.ToString("0.0");
+
+            if (SendCheckBox.Checked && !wasSending) pic.SetReference(pose.LeftDeg, pose.RightDeg);   // set zero when Send turns on
+            wasSending = SendCheckBox.Checked;       // remember for next tick
+
             if (SendCheckBox.Checked && connected && pic.IsMoving()) return;   // wait for the PIC to finish
 
             if (pic.LastError != "")                 // the PIC reported a problem
@@ -156,8 +250,6 @@ namespace Air_Hockey_Control
             MainPictureBox.Invalidate();             // redraw the picture
         }
 
-        const double StraightDeg = 90;               // arm pointing straight out from the base reads as 0
-
         void ShowAngles()                            // update labels and sliders
         {
             double l = pose.LeftDeg - StraightDeg;   // left angle from straight
@@ -168,7 +260,7 @@ namespace Air_Hockey_Control
             Servo2TrackBar.Value = (int)Math.Max(Servo2TrackBar.Minimum, Math.Min(Servo2TrackBar.Maximum, Math.Round(r)));   // slider, clamped
         }
 
-        void MainPictureBox_Paint(object sender, PaintEventArgs e)     // draws the table and arms
+        void MainPictureBox_Paint(object? sender, PaintEventArgs e)     // draws the table and arms
         {
             Graphics g = e.Graphics;                 // the drawing surface
             g.Clear(Color.White);                    // white background
@@ -191,47 +283,6 @@ namespace Air_Hockey_Control
             g.FillEllipse(Brushes.Black, h.X - 6, h.Y - 6, 12, 12);    // head dot
         }
 
-        void Stop_Click(object sender, EventArgs e)      // Stop pressed
-        {
-            SendCheckBox.Checked = false;            // stop sending moves
-            wantX = headX; wantY = headY;            // hold the head where it is
-            if (!connected) { StatusLabel.Text = "Stopped. Not connected."; return; }   // nothing to stop
-            try
-            {
-                pic.Stop();                          // tell the PIC to stop pulses
-                bool alive = pic.Ping();             // check the PIC still answers
-                if (alive)
-                    StatusLabel.Text = "Stopped. PIC still connected. Send is OFF.";   // all good
-                else
-                {
-                    pic.Close();                     // release the port so Connect works again
-                    connected = false;               // we are not connected
-                    StatusLabel.Text = "Stopped, but the PIC stopped answering. Click Connect.";   // say so
-                }
-            }
-            catch (Exception ex)                     // the stop packet could not be sent
-            {
-                pic.Close();                         // release the port
-                connected = false;                   // not connected
-                StatusLabel.Text = "Stop failed: " + ex.Message + ". Click Connect.";   // show the real reason
-            }
-        }
-
-        void Jog(int axis, double deg)               // move one motor a small amount
-        {
-            try
-            {
-                if (!connected) { StatusLabel.Text = "Connect to the PIC first."; return; }   // need a link
-                if (pic.IsMoving()) { StatusLabel.Text = "Still moving, wait a moment."; return; }   // one move at a time
-                pic.MoveAxisDegrees(axis, deg, (double)FeedUpDown.Value);   // send the move
-                StatusLabel.Text = "Jog " + (axis == 0 ? "LEFT " : "RIGHT ") + deg + "°";   // tell the user
-            }
-            catch (Exception ex)                     // the send failed
-            {
-                StatusLabel.Text = "Jog failed: " + ex.Message;   // show why
-            }
-        }
-
         private void StatusTimer_Tick(object sender, EventArgs e)
         {
 
@@ -241,28 +292,6 @@ namespace Air_Hockey_Control
         {
             pic.Close();                             // close the serial port
             base.OnFormClosed(e);                    // normal closing
-        }
-
-        private void LeftMinusButton_Click(object sender, EventArgs e)
-        {
-            Jog(0, -JogDegrees - 1000);
-        }
-
-        private void LeftPlusButton_Click(object sender, EventArgs e)
-        {
-            Jog(0, JogDegrees + 1000);
-        }
-
-        private void RightMinusButton_Click(object sender, EventArgs e)
-        {
-            Jog(1, -JogDegrees - 1000);
-        }
-
-        private void RightPlusButton_Click(object sender, EventArgs e)
-        {
-            Jog(1, JogDegrees + 1000);
-        }
-
         }
     }
 
@@ -343,7 +372,7 @@ namespace Air_Hockey_Control
     // PIC LINK (serial port to the PIC that makes the step and direction pulses)
     public class PicLink
     {
-        public const double PulsesPerRev = 10000.0;                // drive pulses per motor turn (inferred, confirm with the turn test)
+        public const double PulsesPerRev = 1000.0;                 // drive pulses per motor turn (set in the drive, confirm with the turn test)
         const double PulsesPerDeg = PulsesPerRev / 360.0;          // pulses for one degree
         public int LeftSign = 1;                                   // set to -1 if the left motor turns the wrong way
         public int RightSign = 1;                                  // set to -1 if the right motor turns the wrong way
@@ -366,7 +395,7 @@ namespace Air_Hockey_Control
             {
                 try
                 {
-                    SerialPort p = new SerialPort(name, 9600, Parity.None, 8, StopBits.One);  // same link as Lab 8
+                    SerialPort p = new SerialPort(name, 115200, Parity.None, 8, StopBits.One);  // PIC runs at about 115200 now
                     p.ReadTimeout = 100;                           // don't hang on reads
                     p.WriteTimeout = 250;                          // don't hang on writes
                     p.Open();                                      // open the port
@@ -422,6 +451,12 @@ namespace Air_Hockey_Control
             return leftBusy || rightBusy;                          // still moving?
         }
 
+        public bool IsAxisMoving(int axis)                         // is this one motor still moving?
+        {
+            IsMoving();                                            // read replies and apply the timeout
+            return axis == 0 ? leftBusy : rightBusy;               // 0 = left, 1 = right
+        }
+
         void ReadPackets()                                         // decode replies from the PIC
         {
             if (port == null) return;                              // not connected
@@ -451,12 +486,12 @@ namespace Air_Hockey_Control
             port.Write(bytes, 0, bytes.Length);                    // send them
         }
 
-        void SetRate(double feedDegPerMin)                         // choose the pulse rate
+        void SetRate(double feedDegPerSec)                         // choose the pulse rate
         {
-            double hz = feedDegPerMin / 60.0 * PulsesPerDeg;       // pulses per second wanted
-            int pr2 = (int)Math.Round(125000.0 / hz - 1);          // PIC rate value
-            pr2 = Math.Max(20, Math.Min(255, pr2));                // keep inside what the PIC allows
-            rateHz = 125000.0 / (pr2 + 1);                         // the rate the PIC will really use
+            double hz = feedDegPerSec * PulsesPerDeg;              // pulses per second wanted
+            int pr2 = (int)Math.Round(39062.5 / hz - 1);           // PIC rate value
+            pr2 = Math.Max(4, Math.Min(255, pr2));                 // keep inside what the PIC allows
+            rateHz = 39062.5 / (pr2 + 1);                          // the rate the PIC will really use
             if (pr2 == lastPr2) return;                            // already set
             Send(0x24, 0x52, 0x01, (byte)pr2);                     // set-rate packet
             lastPr2 = pr2;                                         // remember it
@@ -474,7 +509,7 @@ namespace Air_Hockey_Control
             if (d > busyDeadline) busyDeadline = d;                // keep the latest
         }
 
-        public void MoveTo(double leftDeg, double rightDeg, double feed)   // go to these joint angles
+        public void MoveTo(double leftDeg, double rightDeg, double feed)   // go to these joint angles (feed = degrees per second)
         {
             SetRate(feed);                                         // set the speed first
             int tl = (int)Math.Round((leftDeg - refLeft) * PulsesPerDeg) * LeftSign;     // left target in pulses
@@ -496,6 +531,15 @@ namespace Air_Hockey_Control
             ExpectBusy(pulses);                                    // set the timeout
         }
 
+        public void MoveBothDegrees(double leftDeg, double rightDeg, double feed)   // both motors, relative degrees
+        {
+            SetRate(feed);                                         // set the speed first
+            int pl = Math.Max(-32767, Math.Min(32767, (int)Math.Round(leftDeg * PulsesPerDeg)));    // left pulses
+            int pr = Math.Max(-32767, Math.Min(32767, (int)Math.Round(rightDeg * PulsesPerDeg)));   // right pulses
+            if (pl != 0) { SendMove(0, pl); leftBusy = true; ExpectBusy(pl); }     // start the left motor
+            if (pr != 0) { SendMove(1, pr); rightBusy = true; ExpectBusy(pr); }    // start the right motor
+        }
+
         public void Stop()                                         // stop all pulses now
         {
             if (port == null) return;                              // nothing to stop
@@ -509,3 +553,4 @@ namespace Air_Hockey_Control
             port = null;                                           // not connected now
         }
     }
+}
