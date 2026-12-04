@@ -5,7 +5,7 @@
 
 ; PIC16F883 Configuration Bit Settings
 ; CONFIG1
-  CONFIG  FOSC = XT             ; 4 MHz crystal
+  CONFIG  FOSC = HS             ; 20 MHz crystal
   CONFIG  WDTE = OFF            ; watchdog off
   CONFIG  PWRTE = OFF           ; power-up timer off
   CONFIG  MCLRE = ON            ; MCLR pin is reset
@@ -53,15 +53,18 @@ mv_h            EQU 0x38        ;move size (absolute), high byte
 mv_l            EQU 0x39        ;move size (absolute), low byte
 mv_neg          EQU 0x3A        ;bit0 = 1 if the move was negative
 mv_tmp          EQU 0x3B        ;counter for the short delay
+divcnt          EQU 0x3C        ;speed divider: counts fast ticks down to zero
+divrel          EQU 0x3D        ;speed divider reload value N (1 to 255)
 
 ; Packets ('$' 0x24, 'I' 0x49, 'M' 0x4D, 'R' 0x52, 'X' 0x58, 'D' 0x44, 'E' 0x45)
 ; ID request   24 49 00                  reply 24 49 02 33 75
 ; Move         24 4D 03 AXIS DH DL       reply 24 44 01 AXIS when finished
-; Set rate     24 52 01 N                N = 20..255, pulse rate = 125000/(N+1) Hz
+; Set rate     24 52 01 N                N = 1..255, pulse rate = 25000/N Hz
 ; Stop         24 58 00                  no reply
 ; Errors       24 45 02 06 01 busy, 24 45 02 06 02 bad value,
 ;              24 45 02 01 00 framing, 24 45 02 02 00 overrun
 ; Pins: RB0 X pulse, RB1 X direction, RB2 Y pulse, RB3 Y direction
+; Serial: about 115200 baud (113636 with the 20 MHz crystal), 8N1
 
 PSECT resetVect,class=CODE,delta=2
 ResetVector:
@@ -81,10 +84,10 @@ Setup:
     BANKSEL TXSTA               ;bank 1
     MOVLW   0b00100100          ;transmitter on, high-speed baud
     MOVWF   TXSTA               ;write it
-    MOVLW   25                  ;9600 baud at 4 MHz
+    MOVLW   10                  ;113636 baud at 20 MHz (1.4% off 115200)
     MOVWF   SPBRG               ;write it
-    MOVLW   249                 ;slow start: 125000/250 = 500 pulses per second
-    MOVWF   PR2                 ;Timer2 period
+    MOVLW   24                  ;Timer2 period: 5 MHz / 4 / 25 = 50 kHz fast tick
+    MOVWF   PR2                 ;write it
     BSF     TRISC,6             ;TX pin (UART needs the bit set)
     BSF     TRISC,7             ;RX pin
     CLRF    TRISB               ;PORTB all outputs (pulses and directions)
@@ -100,12 +103,16 @@ Setup:
     CLRF    tx_length           ;nothing to send
     CLRF    tx_count            ;nothing sent
     CLRF    c0h                 ;axis 0 idle
-    CLRF    c0l                 ;axis 0 idle
+    CLRF    c0l
     CLRF    c1h                 ;axis 1 idle
-    CLRF    c1l                 ;axis 1 idle
+    CLRF    c1l
     CLRF    done0               ;no finished move
     CLRF    done1               ;no finished move
-    MOVLW   0b00000101          ;Timer2 on, prescaler 1:4 (4 us per count)
+    MOVLW   50                  ;slow start: 25000 / 50 = about 500 pulses per second
+    MOVWF   divrel              ;speed divider reload value
+    MOVLW   1
+    MOVWF   divcnt              ;first tick reloads the divider
+    MOVLW   0b00000101          ;Timer2 on, prescaler 1:4, postscaler 1:1
     MOVWF   T2CON               ;write it
     BCF     PIR1,1              ;clear the Timer2 flag
     BSF     INTCON,6            ;allow peripheral interrupts
@@ -306,14 +313,11 @@ DoStop:
     RETURN
 
 DoRate:
-    MOVLW   20                  ;smallest allowed value (fastest rate)
-    SUBWF   rx_buf0,W           ;value minus 20
-    BTFSS   STATUS,0            ;carry = value is 20 or more
-    GOTO    BadValue            ;too small, refuse
+    MOVF    rx_buf0,F           ;look at the new divider value
+    BTFSC   STATUS,2            ;zero is not allowed
+    GOTO    BadValue            ;refuse it
     MOVF    rx_buf0,W
-    BANKSEL PR2                 ;PR2 is in bank 1
-    MOVWF   PR2                 ;new Timer2 period
-    BANKSEL PORTB               ;back to bank 0
+    MOVWF   divrel              ;new divider reload value (pulse rate = 25000 / N)
     RETURN
 
 DoMove:
@@ -401,7 +405,7 @@ MakeAbs:
 
 ;Settle: about 30 us so the drive sees the direction before the first pulse
 Settle:
-    MOVLW   10
+    MOVLW   50                  ;about 30 us at 20 MHz
     MOVWF   mv_tmp
 SettleLoop:
     DECFSZ  mv_tmp,F
@@ -526,8 +530,9 @@ ServiceTx:
     INCF    tx_count,F
     RETURN
 
-;Interrupt: runs every (PR2+1)*4 us. Each tick flips a pulse pin: high on one
-;tick, low on the next. One pulse = one count taken off on the falling edge.
+;Interrupt: runs every 20 us (50 kHz). A divider (divrel) lets only every Nth tick through.
+;Each tick that gets through flips a pulse pin: high on one, low on the next.
+;One pulse = one count taken off on the falling edge, so pulse rate = 25000 / N.
 IsrHandler:
     MOVWF   W_TEMP              ;save W
     SWAPF   STATUS,W
@@ -536,6 +541,11 @@ IsrHandler:
     BTFSS   PIR1,1              ;Timer2 tick?
     GOTO    IsrExit
     BCF     PIR1,1              ;clear the flag
+
+    DECFSZ  divcnt,F            ;count the divider down, skip the next line at zero
+    GOTO    IsrExit             ;not time to act yet
+    MOVF    divrel,W            ;time to act: reload the divider
+    MOVWF   divcnt
 
     MOVF    c0h,W               ;---- axis 0 ----
     IORWF   c0l,W

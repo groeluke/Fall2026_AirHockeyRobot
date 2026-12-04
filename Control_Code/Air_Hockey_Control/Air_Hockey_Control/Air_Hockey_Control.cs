@@ -11,12 +11,12 @@ namespace Air_Hockey_Control
     public partial class Air_Hockey_Control : Form
     {
         const double HomeX = 0;                      // home head x in inches
-        const double HomeY = 30;                     // home head y in inches
+        const double HomeY = 20;                     // home head y in inches (middle of the table area)
         const double Step = 0.25;                    // check the path every 0.25 in
         const double MaxStep = 4.0;                  // never move the head more than 4 in per tick
         const double JogDegrees = 10.0;              // how far each jog button moves a motor
         const double StraightDeg = 90;               // an arm pointing straight out from the base reads as 0
-        const bool ShowDebug = true;                 // true = show a tick counter in the status label (set false when the mouse works)
+        const bool ShowDebug = false;                // true = show a tick counter in the status label
 
         double headX = HomeX, headY = HomeY;         // where the head is now
         double wantX = HomeX, wantY = HomeY;         // where the mouse wants the head
@@ -43,8 +43,8 @@ namespace Air_Hockey_Control
             SendCheckBox.Text = "Send moves to PIC"; // box caption
             SendCheckBox.Checked = false;            // always starts OFF for safety
             FeedUpDown.Minimum = 60;                 // slowest speed the PIC can make, degrees per second
-            FeedUpDown.Maximum = 2500;               // fastest speed allowed
-            FeedUpDown.Value = 300;                  // gentle start (about 50 rpm)
+            FeedUpDown.Maximum = 250000;             // fastest speed allowed
+            FeedUpDown.Value = 12500;                  // gentle start (about 50 rpm)
 
             pose = FiveBar.Solve(HomeX, HomeY);      // work out the home pose
             ShowAngles();                            // show it on the labels and sliders
@@ -68,16 +68,20 @@ namespace Air_Hockey_Control
 
         void ConnectButton_Click(object sender, EventArgs e)       // Connect button pressed
         {
-            try                                      // catch errors so the app doesn't crash
+            try                                                    // catch errors so the app doesn't crash
             {
-                string name = pic.Connect();         // find the PIC on a COM port
-                connected = true;                    // remember it worked
+                string name = pic.Connect();                       // find the PIC on a COM port
+                connected = true;                                  // remember it worked
+                Text = "Air Hockey Control - PIC on " + name;      // title bar shows the port
                 StatusLabel.Text = "Connected to PIC on " + name;  // tell the user
+                MessageBox.Show("Connected on " + name);           // popup so it can't be missed
             }
-            catch (Exception ex)                     // something went wrong
+            catch (Exception ex)                                   // something went wrong
             {
-                connected = false;                   // not connected
-                StatusLabel.Text = "Connect failed: " + ex.Message;    // show why
+                connected = false;                                 // not connected
+                Text = "Air Hockey Control - NOT connected";       // title bar shows it
+                StatusLabel.Text = "Connect failed";               // short message
+                MessageBox.Show("Connect failed: " + ex.Message);  // popup with the full log
             }
         }
 
@@ -125,9 +129,9 @@ namespace Air_Hockey_Control
 
         void Jog(int axis, double deg)               // move one motor a small amount
         {
+            if (!connected) { MessageBox.Show("Connect to the PIC first."); return; }   // need a link
             try
             {
-                if (!connected) { StatusLabel.Text = "Connect to the PIC first."; return; }   // need a link
                 if (pic.IsAxisMoving(axis)) { StatusLabel.Text = "That motor is still moving."; return; }   // only block the same motor
                 pic.MoveAxisDegrees(axis, deg, (double)FeedUpDown.Value);   // send the move
                 StatusLabel.Text = "Jog " + (axis == 0 ? "LEFT " : "RIGHT ") + deg + "°";   // tell the user
@@ -140,54 +144,42 @@ namespace Air_Hockey_Control
 
         private void LeftMinusButton_Click(object sender, EventArgs e)
         {
-            Jog(0, -JogDegrees);                     // left motor, reverse
+            Jog(0, -JogDegrees - 360);                     // left motor, reverse
         }
 
         private void LeftPlusButton_Click(object sender, EventArgs e)
         {
-            Jog(0, JogDegrees);                      // left motor, forward
+            Jog(0, JogDegrees + 360);                      // left motor, forward
         }
 
         private void RightMinusButton_Click(object sender, EventArgs e)
         {
-            Jog(1, -JogDegrees);                     // right motor, reverse
+            Jog(1, -JogDegrees - 360);                     // right motor, reverse
         }
 
         private void RightPlusButton_Click(object sender, EventArgs e)
         {
-            Jog(1, JogDegrees);                      // right motor, forward
-        }
-
-        private void BothPlusButton_Click(object sender, EventArgs e)
-        {
-            if (!connected || pic.IsMoving()) { StatusLabel.Text = "Not connected, or still moving."; return; }   // one pair of moves at a time
-            pic.MoveBothDegrees(JogDegrees, JogDegrees, (double)FeedUpDown.Value);   // both forward
-        }
-
-        private void BothMinusButton_Click(object sender, EventArgs e)
-        {
-            if (!connected || pic.IsMoving()) { StatusLabel.Text = "Not connected, or still moving."; return; }   // one pair of moves at a time
-            pic.MoveBothDegrees(-JogDegrees, -JogDegrees, (double)FeedUpDown.Value);   // both reverse
+            Jog(1, JogDegrees + 360);                      // right motor, forward
         }
 
         float Scale()                                // pixels per inch for drawing
         {
-            return (float)Math.Min(MainPictureBox.Width / 68.0, MainPictureBox.Height / 58.0);
+            return (float)Math.Min(MainPictureBox.Width / 68.0, MainPictureBox.Height / 56.0);   // fit 68 in wide, 56 in tall
         }
 
-        PointF ToScreen(double x, double y)          // table inches to pixel position
+        PointF ToScreen(double x, double y)          // table inches to pixel position (y = 34 is the top, the servos are at y = 0)
         {
             float s = Scale();                       // pixels per inch
-            return new PointF((float)(MainPictureBox.Width / 2.0 + x * s), (float)((42 - y) * s));
+            return new PointF((float)(MainPictureBox.Width / 2.0 + x * s), (float)((34 - y) * s));
         }
 
-        void MainPictureBox_MouseMove(object? sender, MouseEventArgs e)   // mouse moved over the table
+        void MainPictureBox_MouseMove(object? sender, MouseEventArgs e)   // mouse moved over the picture
         {
             float s = Scale();                       // pixels per inch
             double x = (e.X - MainPictureBox.Width / 2.0) / s;    // pixel x to inches
-            double y = 42 - e.Y / s;                 // pixel y to inches
-            wantX = Math.Max(-FiveBar.ZoneX, Math.Min(FiveBar.ZoneX, x));         // keep x inside the zone
-            wantY = Math.Max(FiveBar.ZoneYMin, Math.Min(FiveBar.ZoneYMax, y));    // keep y inside the zone
+            double y = 34 - e.Y / s;                 // pixel y to inches
+            FiveBar.ClampToWorkspace(ref x, ref y);  // keep it inside the table area
+            wantX = x; wantY = y;                    // the head follows this spot
         }
 
         void MainPictureBox_MouseLeave(object? sender, EventArgs e)   // mouse left the picture
@@ -264,12 +256,16 @@ namespace Air_Hockey_Control
         {
             Graphics g = e.Graphics;                 // the drawing surface
             g.Clear(Color.White);                    // white background
-            g.DrawRectangle(Pens.Gray,                                       // gray box = allowed head zone
-                 ToScreen(-FiveBar.ZoneX, FiveBar.ZoneYMax).X,                // left edge in pixels
-                 ToScreen(-FiveBar.ZoneX, FiveBar.ZoneYMax).Y,                // top edge in pixels
-                 (float)(2 * FiveBar.ZoneX * Scale()),                        // width in pixels, as a float
-                 (float)((FiveBar.ZoneYMax - FiveBar.ZoneYMin) * Scale()));   // height in pixels, as a float
-            g.DrawLine(Pens.Red, ToScreen(-30, 0), ToScreen(30, 0));   // red line = goal line (y = 0)
+
+            double r = FiveBar.HalfWidth - FiveBar.Margin;                       // usable half width
+            List<PointF> edge = new List<PointF>();                              // corners of the allowed area
+            edge.Add(ToScreen(-r, FiveBar.FrontY + FiveBar.Margin));             // bottom left
+            for (int a = 180; a >= 0; a -= 5)                                    // the half circle from left to right
+                edge.Add(ToScreen(r * Math.Cos(a * Math.PI / 180), FiveBar.CornerY + r * Math.Sin(a * Math.PI / 180)));
+            edge.Add(ToScreen(r, FiveBar.FrontY + FiveBar.Margin));              // bottom right
+            g.DrawPolygon(Pens.Gray, edge.ToArray());                            // gray outline = allowed head area
+            g.DrawLine(Pens.Red, ToScreen(-FiveBar.HalfWidth, FiveBar.FrontY), ToScreen(FiveBar.HalfWidth, FiveBar.FrontY));   // red line = table front edge
+
             if (pose == null || pose.Status != "OK") return;           // nothing more to draw
             PointF sl = ToScreen(-FiveBar.Spacing / 2, 0);   // left servo spot
             PointF sr = ToScreen(FiveBar.Spacing / 2, 0);    // right servo spot
@@ -311,13 +307,36 @@ namespace Air_Hockey_Control
         public const double Spacing = 18.0;          // distance between the two servos, inches
         public const double WallX = 20.75;           // table side wall, inches from center
 
-        public const double ZoneX = 8.0;             // head may go this far left or right of center
-        public const double ZoneYMin = 18.0;         // closest the head may come to the goal line
-        public const double ZoneYMax = 42.0;         // farthest the head may go
-        public const double MaxElbowDepth = 0.0;     // how far an elbow may go behind the goal line
-        public const double MaxElbowOverhang = 8.0;  // how far an elbow may go past a side wall
-        public const double MinElbowAngle = 25.0;    // tightest allowed fold at an elbow, degrees
+        public const double FrontY = 8.3;            // table front edge, inches in front of the servo row (measured from the CAD, about ±0.3)
+        public const double HalfWidth = 20.75;       // half the table width, inches
+        public const double CornerY = FrontY + 3.0;  // where the 3 in round corner ends and the half circle begins
+        public const double Margin = 1.0;            // keep the head this far inside the table edge
+        public const double MaxElbowDepth = 20.0;    // an elbow may swing this far behind the servo row (CAD shows about 18.6)
+        public const double MaxElbowOverhang = 12.0; // an elbow may go this far past a side wall (CAD shows about 11)
+        public const double MinElbowAngle = 15.0;    // tightest fold allowed (the corners need about 17.7)
         public const double ReachMargin = 1.5;       // stay this far from fully stretched or folded
+
+        public static bool InWorkspace(double x, double y)             // is this head spot inside the table area?
+        {
+            double r = HalfWidth - Margin;                             // usable half width
+            if (Math.Abs(x) > r || y < FrontY + Margin) return false;  // outside the sides or too close to the front edge
+            if (y <= CornerY) return true;                             // the straight part of the area
+            double dy = y - CornerY;                                   // height above the arc center
+            return x * x + dy * dy <= r * r;                           // inside the half circle
+        }
+
+        public static void ClampToWorkspace(ref double x, ref double y)    // pull a point back inside the area
+        {
+            double r = HalfWidth - Margin;                             // usable half width
+            x = Math.Max(-r, Math.Min(r, x));                          // keep x inside the sides
+            y = Math.Max(FrontY + Margin, y);                          // keep y behind the front limit
+            if (y > CornerY)                                           // in the half circle part
+            {
+                double dy = y - CornerY;                               // height above the arc center
+                double d = Math.Sqrt(x * x + dy * dy);                 // distance from the arc center
+                if (d > r) { x *= r / d; y = CornerY + dy * r / d; }   // push it back onto the circle
+            }
+        }
 
         // Works out one arm. Returns false if the head spot cannot be reached.
         static bool OneArm(double servoX, bool isLeft, double x, double y,
@@ -347,8 +366,7 @@ namespace Air_Hockey_Control
         public static ArmPose Solve(double x, double y)
         {
             ArmPose p = new ArmPose();                                 // empty answer
-            if (x < -ZoneX || x > ZoneX || y < ZoneYMin || y > ZoneYMax)   // outside the allowed box
-            { p.Status = "Outside zone"; return p; }
+            if (!InWorkspace(x, y)) { p.Status = "Outside workspace"; return p; }   // outside the allowed area
 
             double ang, ex, ey, fold;                                  // working variables
             if (!OneArm(-Spacing / 2, true, x, y, out ang, out ex, out ey, out fold))   // left arm
@@ -372,11 +390,12 @@ namespace Air_Hockey_Control
     // PIC LINK (serial port to the PIC that makes the step and direction pulses)
     public class PicLink
     {
-        public const double PulsesPerRev = 1000.0;                 // drive pulses per motor turn (set in the drive, confirm with the turn test)
+        public const double PulsesPerRev = 10000.0;                 // drive pulses per motor turn (set in the drive, confirm with the turn test)
         const double PulsesPerDeg = PulsesPerRev / 360.0;          // pulses for one degree
         public int LeftSign = 1;                                   // set to -1 if the left motor turns the wrong way
         public int RightSign = 1;                                  // set to -1 if the right motor turns the wrong way
         public string LastError = "";                              // newest error text from the PIC
+        public string ConnectLog = "";                             // what happened on each port, for the popup
 
         SerialPort? port;                                          // the open port, null when not connected
         List<byte> rx = new List<byte>();                          // received bytes not decoded yet
@@ -384,38 +403,49 @@ namespace Air_Hockey_Control
         double refLeft, refRight;                                  // angles that count as zero pulses
         int sentLeft, sentRight;                                   // pulses already sent since the reference
         int lastPr2 = -1;                                          // last rate value sent to the PIC
-        double rateHz = 500;                                       // pulse rate the PIC is using, pulses per second
+        double rateHz = 500000;                                    // pulse rate the PIC is using, pulses per second
         DateTime busyDeadline = DateTime.MinValue;                 // give up waiting for "done" after this time
 
         public bool IsConnected { get { return port != null; } }   // true when the PIC port is open
 
         public string Connect()                                    // find the PIC by its identity reply
         {
-            foreach (string name in SerialPort.GetPortNames())     // try every COM port
+            ConnectLog = "";                                       // start a fresh log
+            string[] names = SerialPort.GetPortNames();            // every COM port Windows sees
+            ConnectLog += "Ports found: " + (names.Length == 0 ? "none" : string.Join(", ", names)) + "\n";   // list them
+            foreach (string name in names)                         // try every COM port
             {
-                try
+                foreach (int baud in new int[] { 115200, 57600, 9600 })    // the expected speed, then two others for the log
                 {
-                    SerialPort p = new SerialPort(name, 115200, Parity.None, 8, StopBits.One);  // PIC runs at about 115200 now
-                    p.ReadTimeout = 100;                           // don't hang on reads
-                    p.WriteTimeout = 250;                          // don't hang on writes
-                    p.Open();                                      // open the port
-                    p.DiscardInBuffer();                           // throw away old bytes
-                    p.Write(new byte[] { 0x24, 0x49, 0x00 }, 0, 3);   // identity request
-                    System.Threading.Thread.Sleep(300);            // give the PIC time to answer
-                    byte[] reply = new byte[p.BytesToRead];        // room for the answer
-                    p.Read(reply, 0, reply.Length);                // read it
-                    if (BitConverter.ToString(reply).Contains("24-49-02-33-75"))   // the PIC's identity reply
+                    try
                     {
-                        port = p;                                  // keep this port
-                        rx.Clear(); lastPr2 = -1;                  // fresh start
-                        leftBusy = false; rightBusy = false;       // nothing moving
-                        return name;                               // tell the form which port
+                        SerialPort p = new SerialPort(name, baud, Parity.None, 8, StopBits.One);   // make the port
+                        p.ReadTimeout = 100;                       // don't hang on reads
+                        p.WriteTimeout = 250;                      // don't hang on writes
+                        p.Open();                                  // open it (fails if another program has it)
+                        p.DiscardInBuffer();                       // throw away old bytes
+                        p.Write(new byte[] { 0x24, 0x49, 0x00 }, 0, 3);    // identity request
+                        System.Threading.Thread.Sleep(300);        // give the PIC time to answer
+                        byte[] reply = new byte[p.BytesToRead];    // room for the answer
+                        p.Read(reply, 0, reply.Length);            // read it
+                        string hex = BitConverter.ToString(reply);     // the answer as hex text
+                        ConnectLog += name + " @" + baud + ": got [" + hex + "]\n";   // log it
+                        if (baud == 115200 && hex.Contains("24-49-02-33-75"))   // the PIC's identity reply at the right speed
+                        {
+                            port = p;                              // keep this port
+                            rx.Clear(); lastPr2 = -1;              // fresh start
+                            leftBusy = false; rightBusy = false;   // nothing moving
+                            return name;                           // tell the form which port
+                        }
+                        p.Close();                                 // not the PIC, close it
                     }
-                    p.Close();                                     // not the PIC, close it
+                    catch (Exception ex)                           // open or write failed
+                    {
+                        ConnectLog += name + " @" + baud + ": " + ex.Message + "\n";   // log the reason
+                    }
                 }
-                catch { }                                          // port busy or missing, try the next
             }
-            throw new Exception("PIC not found on any COM port");  // nothing answered
+            throw new Exception("PIC not found on any COM port\n\n" + ConnectLog);   // nothing answered, include the log
         }
 
         public bool Ping()                                         // true if the PIC answers an identity request
@@ -486,15 +516,17 @@ namespace Air_Hockey_Control
             port.Write(bytes, 0, bytes.Length);                    // send them
         }
 
+        int MinDiv = 1/25;                                      // fastest divider allowed for now (12.5 kHz); change to 1 after you see no overrun errors
+
         void SetRate(double feedDegPerSec)                         // choose the pulse rate
         {
             double hz = feedDegPerSec * PulsesPerDeg;              // pulses per second wanted
-            int pr2 = (int)Math.Round(39062.5 / hz - 1);           // PIC rate value
-            pr2 = Math.Max(4, Math.Min(255, pr2));                 // keep inside what the PIC allows
-            rateHz = 39062.5 / (pr2 + 1);                          // the rate the PIC will really use
-            if (pr2 == lastPr2) return;                            // already set
-            Send(0x24, 0x52, 0x01, (byte)pr2);                     // set-rate packet
-            lastPr2 = pr2;                                         // remember it
+            int n = (int)Math.Round(25000.0 / hz);                 // PIC divider value (pulse rate = 25000 / n)
+            n = Math.Max(MinDiv, Math.Min(255, n));                // keep inside what the PIC allows
+            rateHz = 25000.0 / n;                                  // the rate the PIC will really use
+            if (n == lastPr2) return;                              // already set
+            Send(0x24, 0x52, 0x01, (byte)n);                       // set-rate packet
+            lastPr2 = n;                                           // remember it
         }
 
         void SendMove(byte axis, int delta)                        // send one signed pulse count
