@@ -12,9 +12,9 @@ namespace Air_Hockey_Control
     {
         const double HomeX = 0;                      // home head x in inches
         const double HomeY = 20;                     // home head y in inches (middle of the table area)
-        const double Step = 0.25;                    // check the path every 0.25 in
-        const double MaxStep = 4.0;                  // never move the head more than 4 in per tick
-        const double JogDegrees = 10.0;              // how far each jog button moves a motor
+        const double Step = 1;                       // check the path every 0.25 in
+        const double MaxStep = 1000.0;                 // never move the head more than 10 in per tick
+        const double JogDegrees = 1.0;               // how far each jog button moves a motor
         const double StraightDeg = 90;               // an arm pointing straight out from the base reads as 0
         const bool ShowDebug = false;                // true = show a tick counter in the status label
 
@@ -44,7 +44,7 @@ namespace Air_Hockey_Control
             SendCheckBox.Checked = false;            // always starts OFF for safety
             FeedUpDown.Minimum = 60;                 // slowest speed the PIC can make, degrees per second
             FeedUpDown.Maximum = 250000;             // fastest speed allowed
-            FeedUpDown.Value = 12500;                  // gentle start (about 50 rpm)
+            FeedUpDown.Value = 125000;                  // gentle start (about 50 rpm)
 
             pose = FiveBar.Solve(HomeX, HomeY);      // work out the home pose
             ShowAngles();                            // show it on the labels and sliders
@@ -144,22 +144,22 @@ namespace Air_Hockey_Control
 
         private void LeftMinusButton_Click(object sender, EventArgs e)
         {
-            Jog(0, -JogDegrees - 360);                     // left motor, reverse
+            Jog(0, -JogDegrees);                     // left motor, reverse
         }
 
         private void LeftPlusButton_Click(object sender, EventArgs e)
         {
-            Jog(0, JogDegrees + 360);                      // left motor, forward
+            Jog(0, JogDegrees);                      // left motor, forward
         }
 
         private void RightMinusButton_Click(object sender, EventArgs e)
         {
-            Jog(1, -JogDegrees - 360);                     // right motor, reverse
+            Jog(1, -JogDegrees);                     // right motor, reverse
         }
 
         private void RightPlusButton_Click(object sender, EventArgs e)
         {
-            Jog(1, JogDegrees + 360);                      // right motor, forward
+            Jog(1, JogDegrees);                      // right motor, forward
         }
 
         float Scale()                                // pixels per inch for drawing
@@ -403,7 +403,7 @@ namespace Air_Hockey_Control
         double refLeft, refRight;                                  // angles that count as zero pulses
         int sentLeft, sentRight;                                   // pulses already sent since the reference
         int lastPr2 = -1;                                          // last rate value sent to the PIC
-        double rateHz = 500000;                                    // pulse rate the PIC is using, pulses per second
+        double rateHz = 5000;                                    // pulse rate the PIC is using, pulses per second
         DateTime busyDeadline = DateTime.MinValue;                 // give up waiting for "done" after this time
 
         public bool IsConnected { get { return port != null; } }   // true when the PIC port is open
@@ -516,7 +516,7 @@ namespace Air_Hockey_Control
             port.Write(bytes, 0, bytes.Length);                    // send them
         }
 
-        int MinDiv = 1/25;                                      // fastest divider allowed for now (12.5 kHz); change to 1 after you see no overrun errors
+        int MinDiv = 1;                                      // fastest divider allowed for now (12.5 kHz); change to 1 after you see no overrun errors
 
         void SetRate(double feedDegPerSec)                         // choose the pulse rate
         {
@@ -541,35 +541,53 @@ namespace Air_Hockey_Control
             if (d > busyDeadline) busyDeadline = d;                // keep the latest
         }
 
+        const double FastAboveHz = 250000.0;                        // above this pulse rate, use the fast burst instead of the timed mode
+
+        void SendBurst(int dl, int dr, double hz)                  // one packet, both axes, as fast as the delay allows
+        {
+            int n = (int)Math.Round((5000000.0 / hz - 25.0) / 6.0);    // delay count (rate = 5,000,000 / (6n + 25))
+            n = Math.Max(1, Math.Min(65535, n));                   // n = 1 is the fastest, about 161 kHz
+            rateHz = 5000000.0 / (6.0 * n + 25.0);                 // the rate it will really make
+            Send(0x24, 0x42, 0x06, (byte)((n >> 8) & 0xFF), (byte)(n & 0xFF),
+                 (byte)((dl >> 8) & 0xFF), (byte)(dl & 0xFF), (byte)((dr >> 8) & 0xFF), (byte)(dr & 0xFF));   // burst packet
+            leftBusy = true; rightBusy = true;                     // the PIC reports both axes when it finishes
+            ExpectBusy(Math.Max(Math.Abs(dl), Math.Abs(dr)));      // total time = the longer axis
+        }
+
         public void MoveTo(double leftDeg, double rightDeg, double feed)   // go to these joint angles (feed = degrees per second)
         {
-            SetRate(feed);                                         // set the speed first
+            double hz = feed * PulsesPerDeg;                       // pulses per second wanted
             int tl = (int)Math.Round((leftDeg - refLeft) * PulsesPerDeg) * LeftSign;     // left target in pulses
             int tr = (int)Math.Round((rightDeg - refRight) * PulsesPerDeg) * RightSign;  // right target in pulses
             int dl = Math.Max(-32767, Math.Min(32767, tl - sentLeft));    // left pulses still to send
             int dr = Math.Max(-32767, Math.Min(32767, tr - sentRight));   // right pulses still to send
+            if (hz > FastAboveHz)                                  // faster than the timed mode can make
+            {
+                if (dl == 0 && dr == 0) return;                    // nothing to do
+                SendBurst(dl, dr, hz);                             // fast burst
+                sentLeft += dl; sentRight += dr;                   // remember what we sent
+                return;
+            }
+            SetRate(feed);                                         // timed mode: set the speed first
             if (dl != 0) { SendMove(0, dl); sentLeft += dl; leftBusy = true; ExpectBusy(dl); }     // move axis 0
             if (dr != 0) { SendMove(1, dr); sentRight += dr; rightBusy = true; ExpectBusy(dr); }   // move axis 1
         }
 
         public void MoveAxisDegrees(int axis, double deg, double feed)   // test move: one motor, relative degrees
         {
-            SetRate(feed);                                         // set the speed first
+            double hz = feed * PulsesPerDeg;                       // pulses per second wanted
             int pulses = (int)Math.Round(deg * PulsesPerDeg);      // degrees to pulses
             pulses = Math.Max(-32767, Math.Min(32767, pulses));    // keep inside 16 bits
             if (pulses == 0) return;                               // nothing to do
+            if (hz > FastAboveHz)                                  // faster than the timed mode can make
+            {
+                SendBurst(axis == 0 ? pulses : 0, axis == 1 ? pulses : 0, hz);   // fast burst on one axis
+                return;
+            }
+            SetRate(feed);                                         // timed mode: set the speed first
             SendMove((byte)axis, pulses);                          // send it
             if (axis == 0) leftBusy = true; else rightBusy = true; // wait for this axis
             ExpectBusy(pulses);                                    // set the timeout
-        }
-
-        public void MoveBothDegrees(double leftDeg, double rightDeg, double feed)   // both motors, relative degrees
-        {
-            SetRate(feed);                                         // set the speed first
-            int pl = Math.Max(-32767, Math.Min(32767, (int)Math.Round(leftDeg * PulsesPerDeg)));    // left pulses
-            int pr = Math.Max(-32767, Math.Min(32767, (int)Math.Round(rightDeg * PulsesPerDeg)));   // right pulses
-            if (pl != 0) { SendMove(0, pl); leftBusy = true; ExpectBusy(pl); }     // start the left motor
-            if (pr != 0) { SendMove(1, pr); rightBusy = true; ExpectBusy(pr); }    // start the right motor
         }
 
         public void Stop()                                         // stop all pulses now

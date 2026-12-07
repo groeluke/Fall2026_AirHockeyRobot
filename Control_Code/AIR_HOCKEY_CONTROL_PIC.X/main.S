@@ -2,6 +2,7 @@
     ; RCET 5th Semester Project - Air Hockey Robot
     ; PIC16F883: UART in, step and direction pulses out for two servo drives
     ; Linker code = -Wl,-presetVect=0000h,-pisrVect=0004h,-pcode=0008h
+    ;
 
 ; PIC16F883 Configuration Bit Settings
 ; CONFIG1
@@ -21,50 +22,155 @@
 
 #include <xc.inc>
 
-W_TEMP          EQU 0x70        ;W saved during the ISR (common RAM)
-STATUS_TEMP     EQU 0x71        ;STATUS saved during the ISR (common RAM)
 
-;bank 0 RAM
-tx_data0        EQU 0x20        ;reply byte 0
-tx_data1        EQU 0x21        ;reply byte 1
-tx_data2        EQU 0x22        ;reply byte 2
-tx_data3        EQU 0x23        ;reply byte 3
-tx_data4        EQU 0x24        ;reply byte 4
-tx_data5        EQU 0x25        ;reply byte 5
-rx_byte         EQU 0x26        ;latest received byte
-rx_state        EQU 0x27        ;0 wait '$', 1 command, 2 length, 3 data bytes
-rx_command      EQU 0x28        ;'I' 0x49, 'M' 0x4D, 'R' 0x52, 'X' 0x58
-rx_len          EQU 0x29        ;payload length from the packet
-rx_count        EQU 0x2A        ;payload bytes received so far
-rx_buf0         EQU 0x2B        ;payload byte 0 (axis, or rate value)
-rx_buf1         EQU 0x2C        ;payload byte 1 (delta high)
-rx_buf2         EQU 0x2D        ;payload byte 2 (delta low)
-reply_pending   EQU 0x2E        ;0 none, 1 ID, 3 bad value, 4 framing, 5 overrun, 6 busy
-tx_length       EQU 0x2F        ;bytes in the reply packet
-tx_count        EQU 0x30        ;bytes already sent
-c0h             EQU 0x31        ;axis 0 pulses left, high byte
-c0l             EQU 0x32        ;axis 0 pulses left, low byte
-c1h             EQU 0x33        ;axis 1 pulses left, high byte
-c1l             EQU 0x34        ;axis 1 pulses left, low byte
-pb              EQU 0x35        ;copy of PORTB (bit0 X pulse, bit1 X dir, bit2 Y pulse, bit3 Y dir)
-done0           EQU 0x36        ;bit0 = 1 when axis 0 finished a move
-done1           EQU 0x37        ;bit0 = 1 when axis 1 finished a move
-mv_h            EQU 0x38        ;move size (absolute), high byte
-mv_l            EQU 0x39        ;move size (absolute), low byte
-mv_neg          EQU 0x3A        ;bit0 = 1 if the move was negative
-mv_tmp          EQU 0x3B        ;counter for the short delay
-divcnt          EQU 0x3C        ;speed divider: counts fast ticks down to zero
-divrel          EQU 0x3D        ;speed divider reload value N (1 to 255)
+; ======================================================================
+; PACKETS (every packet is: '$', command letter, length, then data bytes)
+;   Identify  24 49 00                    reply 24 49 02 33 75
+;   Move      24 4D 03 AXIS DH DL         one axis, signed pulse count, uses the timer
+;                                         reply 24 44 01 AXIS when finished
+;   Rate      24 52 01 N                  timer mode speed, pulse rate = 25000 / N Hz (N = 1..255)
+;   Burst     24 42 06 NH NL LH LL RH RL  both axes at once, as fast as the delay allows
+;                                         pulse rate = 5000000 / (6 x n + 25) Hz, n = NH:NL (1..65535)
+;                                         no Stop while it runs
+;                                         replies 24 44 01 00 and 24 44 01 01 when finished
+;   Stop      24 58 00                    stops the timer mode moves, no reply
+;   Errors    24 45 02 06 01 busy      24 45 02 06 02 bad value
+;             24 45 02 01 00 framing   24 45 02 02 00 overrun
+; PINS: RB0 left pulse, RB1 left direction, RB2 right pulse, RB3 right direction
+; SERIAL: about 115200 baud (113636 with the 20 MHz crystal), 8N1
+; ======================================================================
 
-; Packets ('$' 0x24, 'I' 0x49, 'M' 0x4D, 'R' 0x52, 'X' 0x58, 'D' 0x44, 'E' 0x45)
-; ID request   24 49 00                  reply 24 49 02 33 75
-; Move         24 4D 03 AXIS DH DL       reply 24 44 01 AXIS when finished
-; Set rate     24 52 01 N                N = 1..255, pulse rate = 25000/N Hz
-; Stop         24 58 00                  no reply
-; Errors       24 45 02 06 01 busy, 24 45 02 06 02 bad value,
-;              24 45 02 01 00 framing, 24 45 02 02 00 overrun
-; Pins: RB0 X pulse, RB1 X direction, RB2 Y pulse, RB3 Y direction
-; Serial: about 115200 baud (113636 with the 20 MHz crystal), 8N1
+;bit numbers inside registers (so the code can use names)
+CARRY_BIT           EQU 0       ;STATUS: carry (also "no borrow" after a subtract)
+ZERO_BIT            EQU 2       ;STATUS: the last result was zero
+GLOBAL_INT_BIT      EQU 7       ;INTCON: all interrupts on or off
+PERIPH_INT_BIT      EQU 6       ;INTCON: peripheral interrupts on or off
+TIMER2_FLAG_BIT     EQU 1       ;PIR1: the Timer2 tick happened
+RX_FLAG_BIT         EQU 5       ;PIR1: a serial byte arrived
+TX_READY_BIT        EQU 4       ;PIR1: the serial transmitter is free
+RX_OVERRUN_BIT      EQU 1       ;RCSTA: receive overrun error
+RX_FRAMING_BIT      EQU 2       ;RCSTA: framing error
+RX_ENABLE_BIT       EQU 4       ;RCSTA: receiver on
+SIGN_BIT            EQU 7       ;top bit of a byte (set means a negative number)
+
+;pins on PORTB
+LEFT_PULSE_BIT      EQU 0       ;RB0
+LEFT_DIR_BIT        EQU 1       ;RB1
+RIGHT_PULSE_BIT     EQU 2       ;RB2
+RIGHT_DIR_BIT       EQU 3       ;RB3
+LEFT_PULSE_MASK     EQU 0b00000001  ;only the left pulse pin
+RIGHT_PULSE_MASK    EQU 0b00000100  ;only the right pulse pin
+BOTH_PULSE_MASK     EQU 0b00000101  ;both pulse pins
+
+;packet letters and fixed numbers
+PACKET_START        EQU 0x24    ;'$' starts every packet
+CMD_IDENTIFY        EQU 0x49    ;'I'
+CMD_MOVE            EQU 0x4D    ;'M'
+CMD_RATE            EQU 0x52    ;'R'
+CMD_BURST           EQU 0x42    ;'B'
+CMD_STOP            EQU 0x58    ;'X'
+REPLY_DONE_LETTER   EQU 0x44    ;'D'
+REPLY_ERROR_LETTER  EQU 0x45    ;'E'
+ID_BYTE_A           EQU 0x33    ;identity answer, first byte
+ID_BYTE_B           EQU 0x75    ;identity answer, second byte
+LENGTH_MOVE         EQU 3       ;move packet has 3 data bytes
+LENGTH_RATE         EQU 1       ;rate packet has 1 data byte
+LENGTH_BURST        EQU 6       ;burst packet has 6 data bytes
+	
+;parser states
+STATE_WAIT_START    EQU 0       ;waiting for '$'
+STATE_COMMAND       EQU 1       ;next byte is the command letter
+STATE_LENGTH        EQU 2       ;next byte is the length
+STATE_PAYLOAD       EQU 3       ;next bytes are data
+
+;what to say next (pending_reply)
+REPLY_NONE          EQU 0       ;nothing to say
+REPLY_ID            EQU 1       ;send the identity answer
+REPLY_BAD_VALUE     EQU 3       ;send the bad-value error
+REPLY_FRAMING       EQU 4       ;send the framing error
+REPLY_OVERRUN       EQU 5       ;send the overrun error
+REPLY_BUSY          EQU 6       ;send the busy error
+
+;settings
+BAUD_DIVIDER        EQU 10      ;113636 baud at 20 MHz (1.4% off 115200)
+TIMER2_PERIOD       EQU 24      ;5 MHz / 4 / 25 = 50 kHz fast tick (every 20 us)
+START_DIVIDER       EQU 50      ;slow start: 25000 / 50 = about 500 pulses per second
+SETTLE_LOOPS        EQU 50      ;about 30 us wait after changing a direction pin
+
+;saved registers during the interrupt
+SAVED_W             EQU 0x70    ;W saved during the interrupt (common RAM)
+SAVED_STATUS        EQU 0x71    ;STATUS saved during the interrupt (common RAM)
+
+;RAM, bank 0 
+; received packet
+rx_byte             EQU 0x20    ;latest received byte
+rx_state            EQU 0x21    ;which part of the packet we are reading
+rx_command          EQU 0x22    ;command letter of this packet
+rx_length           EQU 0x23    ;how many data bytes this packet has
+rx_count            EQU 0x24    ;data bytes received so far
+rx_payload0         EQU 0x25    ;data bytes of the packet (must stay in a row)
+rx_payload1         EQU 0x26
+rx_payload2         EQU 0x27
+rx_payload3         EQU 0x28
+rx_payload4         EQU 0x29
+rx_payload5         EQU 0x2A
+; the same data bytes under names that say what they mean
+move_axis           EQU rx_payload0     ;move packet: 0 = left, 1 = right
+move_delta_hi       EQU rx_payload1     ;move packet: signed pulse count, high byte
+move_delta_lo       EQU rx_payload2     ;move packet: signed pulse count, low byte
+rate_value          EQU rx_payload0     ;rate packet: the divider N
+burst_in_delay_hi   EQU rx_payload0     ;burst packet: delay n, high byte
+burst_in_delay_lo   EQU rx_payload1     ;burst packet: delay n, low byte
+burst_in_left_hi    EQU rx_payload2     ;burst packet: left pulse count, high byte
+burst_in_left_lo    EQU rx_payload3     ;burst packet: left pulse count, low byte
+burst_in_right_hi   EQU rx_payload4     ;burst packet: right pulse count, high byte
+burst_in_right_lo   EQU rx_payload5     ;burst packet: right pulse count, low byte
+; reply packet
+tx_byte0            EQU 0x2B    ;reply bytes (must stay in a row)
+tx_byte1            EQU 0x2C
+tx_byte2            EQU 0x2D
+tx_byte3            EQU 0x2E
+tx_byte4            EQU 0x2F
+tx_length           EQU 0x30    ;how many bytes the reply has
+tx_count            EQU 0x31    ;how many bytes were already sent
+pending_reply       EQU 0x32    ;what to say next (REPLY_ numbers)
+; timer mode moves
+left_steps_hi       EQU 0x33    ;left pulses still to send, high byte
+left_steps_lo       EQU 0x34    ;left pulses still to send, low byte
+right_steps_hi      EQU 0x35    ;right pulses still to send, high byte
+right_steps_lo      EQU 0x36    ;right pulses still to send, low byte
+port_shadow         EQU 0x37    ;copy of PORTB, so all four pins are written together
+left_done           EQU 0x38    ;bit 0 set when the left axis finished
+right_done          EQU 0x39    ;bit 0 set when the right axis finished
+tick_countdown      EQU 0x3A    ;speed divider: ticks left before the next pulse step
+tick_divider        EQU 0x3B    ;speed divider: the reload value N
+; turning a signed count into a size and a sign
+move_hi             EQU 0x3C    ;size of the move, high byte
+move_lo             EQU 0x3D    ;size of the move, low byte
+move_negative       EQU 0x3E    ;bit 0 set when the move was negative
+settle_count        EQU 0x3F    ;counter for the short direction wait
+; burst mode
+delay_hi            EQU 0x40    ;delay count, high (loop form)
+delay_lo            EQU 0x41    ;delay count, low (loop form)
+wait_hi             EQU 0x42    ;working copy of the delay, high
+wait_lo             EQU 0x43    ;working copy of the delay, low
+loop_hi             EQU 0x44    ;pulses left in this burst, high (loop form)
+loop_lo             EQU 0x45    ;pulses left in this burst, low
+pins_high           EQU 0x46    ;PORTB value with the pulse pins high
+pins_low            EQU 0x47    ;PORTB value with the pulse pins low
+burst_hi            EQU 0x48    ;pulses wanted in this burst, high
+burst_lo            EQU 0x49    ;pulses wanted in this burst, low
+left_total_hi       EQU 0x4A    ;left pulses for the whole move, high
+left_total_lo       EQU 0x4B    ;left pulses for the whole move, low
+right_total_hi      EQU 0x4C    ;right pulses for the whole move, high
+right_total_lo      EQU 0x4D    ;right pulses for the whole move, low
+shared_hi           EQU 0x4E    ;pulses both axes share, high
+shared_lo           EQU 0x4F    ;pulses both axes share, low
+extra_hi            EQU 0x50    ;extra pulses for the longer axis, high
+extra_lo            EQU 0x51    ;extra pulses for the longer axis, low
+extra_pin_mask      EQU 0x52    ;pulse pin of the longer axis
+left_negative       EQU 0x53    ;bit 0 set when the left move is negative
+right_negative      EQU 0x54    ;bit 0 set when the right move is negative
 
 PSECT resetVect,class=CODE,delta=2
 ResetVector:
@@ -72,10 +178,11 @@ ResetVector:
 
 PSECT isrVect,class=CODE,delta=2
 InterruptVector:
-    GOTO    IsrHandler          ;jump to the interrupt code
+    GOTO    InterruptHandler    ;jump to the interrupt code
 
 PSECT code,class=CODE,delta=2
 
+; SETUP
 Setup:
     BANKSEL ANSEL               ;bank 3
     CLRF    ANSEL               ;all PORTA pins digital
@@ -83,517 +190,724 @@ Setup:
     CLRF    BAUDCTL             ;8-bit baud generator
     BANKSEL TXSTA               ;bank 1
     MOVLW   0b00100100          ;transmitter on, high-speed baud
-    MOVWF   TXSTA               ;write it
-    MOVLW   10                  ;113636 baud at 20 MHz (1.4% off 115200)
-    MOVWF   SPBRG               ;write it
-    MOVLW   24                  ;Timer2 period: 5 MHz / 4 / 25 = 50 kHz fast tick
-    MOVWF   PR2                 ;write it
+    MOVWF   TXSTA
+    MOVLW   BAUD_DIVIDER
+    MOVWF   SPBRG               ;serial speed
+    MOVLW   TIMER2_PERIOD
+    MOVWF   PR2                 ;Timer2 period
     BSF     TRISC,6             ;TX pin (UART needs the bit set)
     BSF     TRISC,7             ;RX pin
     CLRF    TRISB               ;PORTB all outputs (pulses and directions)
     MOVLW   0b00000010          ;enable only the Timer2 interrupt
-    MOVWF   PIE1                ;write it
+    MOVWF   PIE1
     BANKSEL RCSTA               ;back to bank 0
     MOVLW   0b10010000          ;serial port on, continuous receive
-    MOVWF   RCSTA               ;write it
-    CLRF    pb                  ;all outputs low
+    MOVWF   RCSTA
+    CLRF    port_shadow         ;all outputs low
     CLRF    PORTB               ;put that on the pins
-    CLRF    rx_state            ;parser waits for '$'
-    CLRF    reply_pending       ;no reply waiting
+    MOVLW   STATE_WAIT_START
+    MOVWF   rx_state            ;parser waits for '$'
+    CLRF    pending_reply       ;no reply waiting
     CLRF    tx_length           ;nothing to send
     CLRF    tx_count            ;nothing sent
-    CLRF    c0h                 ;axis 0 idle
-    CLRF    c0l
-    CLRF    c1h                 ;axis 1 idle
-    CLRF    c1l
-    CLRF    done0               ;no finished move
-    CLRF    done1               ;no finished move
-    MOVLW   50                  ;slow start: 25000 / 50 = about 500 pulses per second
-    MOVWF   divrel              ;speed divider reload value
+    CLRF    left_steps_hi       ;both axes idle
+    CLRF    left_steps_lo
+    CLRF    right_steps_hi
+    CLRF    right_steps_lo
+    CLRF    left_done           ;no finished move
+    CLRF    right_done
+    MOVLW   START_DIVIDER
+    MOVWF   tick_divider        ;speed divider reload value
     MOVLW   1
-    MOVWF   divcnt              ;first tick reloads the divider
+    MOVWF   tick_countdown      ;first tick reloads the divider
     MOVLW   0b00000101          ;Timer2 on, prescaler 1:4, postscaler 1:1
-    MOVWF   T2CON               ;write it
-    BCF     PIR1,1              ;clear the Timer2 flag
-    BSF     INTCON,6            ;allow peripheral interrupts
-    BSF     INTCON,7            ;global interrupts on
+    MOVWF   T2CON
+    BCF     PIR1,TIMER2_FLAG_BIT    ;clear the Timer2 flag
+    BSF     INTCON,PERIPH_INT_BIT   ;allow peripheral interrupts
+    BSF     INTCON,GLOBAL_INT_BIT   ;global interrupts on
 
+; MAIN LOOP
 Main:
     CALL    ServiceRx           ;look at received bytes
     CALL    ServiceReply        ;build a reply if one is waiting
     CALL    ServiceTx           ;send the next reply byte
     GOTO    Main                ;repeat forever
 
+; RECEIVING
 ;ServiceRx: check for UART errors, then pass a received byte to the parser
 ServiceRx:
-    BTFSC   RCSTA,1             ;overrun error?
-    GOTO    RxOverrun           ;yes, deal with it
-    BTFSS   PIR1,5              ;RCIF = a byte arrived
-    RETURN                      ;nothing arrived
-    BTFSC   RCSTA,2             ;framing error?
-    GOTO    RxFraming           ;yes, deal with it
-    MOVF    RCREG,W             ;read the byte (clears RCIF)
-    MOVWF   rx_byte             ;keep it
-    CALL    ParseRxByte         ;let the parser use it
+    BTFSC   RCSTA,RX_OVERRUN_BIT    ;overrun error?
+    GOTO    RxOverrun               ;yes, deal with it
+    BTFSS   PIR1,RX_FLAG_BIT        ;did a byte arrive?
+    RETURN                          ;no
+    BTFSC   RCSTA,RX_FRAMING_BIT    ;framing error?
+    GOTO    RxFraming               ;yes, deal with it
+    MOVF    RCREG,W                 ;read the byte (clears the flag)
+    MOVWF   rx_byte                 ;keep it
+    CALL    ParseRxByte             ;let the parser use it
     RETURN
 
 RxOverrun:
-    BCF     RCSTA,4             ;receiver off clears the overrun
-    BSF     RCSTA,4             ;receiver back on
+    BCF     RCSTA,RX_ENABLE_BIT     ;receiver off clears the overrun
+    BSF     RCSTA,RX_ENABLE_BIT     ;receiver back on
 RxFlush:
-    BTFSS   PIR1,5              ;any bytes left?
-    GOTO    RxOverrunDone       ;no
-    MOVF    RCREG,W             ;throw one away
-    GOTO    RxFlush             ;check again
+    BTFSS   PIR1,RX_FLAG_BIT        ;any bytes left?
+    GOTO    RxOverrunDone           ;no
+    MOVF    RCREG,W                 ;throw one away
+    GOTO    RxFlush                 ;check again
 RxOverrunDone:
-    MOVLW   5                   ;reply code 5 = overrun
+    MOVLW   REPLY_OVERRUN
     GOTO    QueueError
 
 RxFraming:
-    MOVF    RCREG,W             ;read the bad byte (clears the flag)
-    MOVLW   4                   ;reply code 4 = framing
+    MOVF    RCREG,W                 ;read the bad byte (clears the flag)
+    MOVLW   REPLY_FRAMING
 QueueError:
-    MOVWF   reply_pending       ;remember which error to report
-    CLRF    rx_state            ;drop any half-built packet
+    MOVWF   pending_reply           ;remember which error to report
+    MOVLW   STATE_WAIT_START
+    MOVWF   rx_state                ;drop any half-built packet
     RETURN
 
-;ParseRxByte: one received byte moves the packet parser along
+; PACKET PARSER (one received byte moves it along)
 ParseRxByte:
-    MOVF    rx_state,W          ;get the state
-    BTFSC   STATUS,2            ;state 0?
-    GOTO    StateStart
     MOVF    rx_state,W
-    XORLW   1                   ;state 1?
-    BTFSC   STATUS,2
+    XORLW   STATE_WAIT_START
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    StateWaitStart
+    MOVF    rx_state,W
+    XORLW   STATE_COMMAND
+    BTFSC   STATUS,ZERO_BIT
     GOTO    StateCommand
     MOVF    rx_state,W
-    XORLW   2                   ;state 2?
-    BTFSC   STATUS,2
+    XORLW   STATE_LENGTH
+    BTFSC   STATUS,ZERO_BIT
     GOTO    StateLength
     MOVF    rx_state,W
-    XORLW   3                   ;state 3?
-    BTFSC   STATUS,2
-    GOTO    StateData
-    CLRF    rx_state            ;unknown state, start over
-    RETURN
+    XORLW   STATE_PAYLOAD
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    StatePayload
+    GOTO    ResetParser             ;unknown state, start over
 
-StateStart:
-    MOVF    rx_byte,W           ;get the byte
-    XORLW   0x24                ;is it '$'?
-    BTFSS   STATUS,2
-    RETURN                      ;no, keep waiting
-    MOVLW   1                   ;yes, next is the command
+StateWaitStart:
+    MOVF    rx_byte,W
+    XORLW   PACKET_START            ;is it '$'?
+    BTFSS   STATUS,ZERO_BIT
+    RETURN                          ;no, keep waiting
+    MOVLW   STATE_COMMAND           ;yes, next is the command
     MOVWF   rx_state
     RETURN
 
 StateCommand:
     MOVF    rx_byte,W
-    MOVWF   rx_command          ;save the command letter
-    XORLW   0x49                ;'I'?
-    BTFSC   STATUS,2
-    GOTO    CmdOk
+    MOVWF   rx_command              ;save the command letter
+    XORLW   CMD_IDENTIFY
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CommandOk
     MOVF    rx_command,W
-    XORLW   0x4D                ;'M'?
-    BTFSC   STATUS,2
-    GOTO    CmdOk
+    XORLW   CMD_MOVE
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CommandOk
     MOVF    rx_command,W
-    XORLW   0x52                ;'R'?
-    BTFSC   STATUS,2
-    GOTO    CmdOk
+    XORLW   CMD_RATE
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CommandOk
     MOVF    rx_command,W
-    XORLW   0x58                ;'X'?
-    BTFSS   STATUS,2
-    GOTO    ResetParser         ;unknown command, start over
-CmdOk:
-    MOVLW   2                   ;next is the length
+    XORLW   CMD_BURST
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CommandOk
+    MOVF    rx_command,W
+    XORLW   CMD_STOP
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    ResetParser             ;unknown command, start over
+CommandOk:
+    MOVLW   STATE_LENGTH            ;next is the length
     MOVWF   rx_state
     RETURN
 
 StateLength:
     MOVF    rx_byte,W
-    MOVWF   rx_len              ;save the length
+    MOVWF   rx_length               ;save the length
     MOVF    rx_command,W
-    XORLW   0x4D                ;move needs length 3
-    BTFSC   STATUS,2
-    GOTO    LenCheck3
+    XORLW   CMD_MOVE
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CheckLengthMove
     MOVF    rx_command,W
-    XORLW   0x52                ;rate needs length 1
-    BTFSC   STATUS,2
-    GOTO    LenCheck1
-    MOVF    rx_len,F            ;'I' and 'X' need length 0
-    BTFSS   STATUS,2
-    GOTO    ResetParser         ;wrong length
-    GOTO    Dispatch            ;no payload, run it now
-LenCheck3:
-    MOVF    rx_len,W
-    XORLW   3
-    BTFSS   STATUS,2
-    GOTO    ResetParser         ;wrong length
-    GOTO    StartData
-LenCheck1:
-    MOVF    rx_len,W
-    XORLW   1
-    BTFSS   STATUS,2
-    GOTO    ResetParser         ;wrong length
-StartData:
-    CLRF    rx_count            ;no payload bytes yet
-    MOVLW   3                   ;next bytes are payload
+    XORLW   CMD_RATE
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CheckLengthRate
+    MOVF    rx_command,W
+    XORLW   CMD_BURST
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CheckLengthBurst
+    MOVF    rx_length,F             ;identify and stop need length 0
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    ResetParser             ;wrong length
+    GOTO    Dispatch                ;no data bytes, run it now
+CheckLengthMove:
+    MOVF    rx_length,W
+    XORLW   LENGTH_MOVE
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    ResetParser             ;wrong length
+    GOTO    StartPayload
+CheckLengthRate:
+    MOVF    rx_length,W
+    XORLW   LENGTH_RATE
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    ResetParser             ;wrong length
+    GOTO    StartPayload
+CheckLengthBurst:
+    MOVF    rx_length,W
+    XORLW   LENGTH_BURST
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    ResetParser             ;wrong length
+StartPayload:
+    CLRF    rx_count                ;no data bytes yet
+    MOVLW   STATE_PAYLOAD           ;next bytes are data
     MOVWF   rx_state
     RETURN
 
-StateData:
-    MOVLW   rx_buf0             ;start of the payload buffer
-    ADDWF   rx_count,W          ;add how many we have
-    MOVWF   FSR                 ;point at the next slot
+StatePayload:
+    MOVLW   rx_payload0             ;start of the data buffer
+    ADDWF   rx_count,W              ;add how many we have
+    MOVWF   FSR                     ;point at the next slot
     MOVF    rx_byte,W
-    MOVWF   INDF                ;store the byte
-    INCF    rx_count,F          ;one more byte
-    MOVF    rx_len,W
-    XORWF   rx_count,W          ;zero when all arrived
-    BTFSS   STATUS,2
-    RETURN                      ;still waiting for more
+    MOVWF   INDF                    ;store the byte
+    INCF    rx_count,F              ;one more byte
+    MOVF    rx_length,W
+    XORWF   rx_count,W              ;zero when all arrived
+    BTFSS   STATUS,ZERO_BIT
+    RETURN                          ;still waiting for more
 
-Dispatch:                       ;a whole packet has arrived
-    CLRF    rx_state            ;ready for the next packet
+Dispatch:                           ;a whole packet has arrived
+    MOVLW   STATE_WAIT_START
+    MOVWF   rx_state                ;ready for the next packet
     MOVF    rx_command,W
-    XORLW   0x49                ;'I'?
-    BTFSC   STATUS,2
-    GOTO    DoId
+    XORLW   CMD_IDENTIFY
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    DoIdentify
     MOVF    rx_command,W
-    XORLW   0x58                ;'X'?
-    BTFSC   STATUS,2
+    XORLW   CMD_STOP
+    BTFSC   STATUS,ZERO_BIT
     GOTO    DoStop
     MOVF    rx_command,W
-    XORLW   0x52                ;'R'?
-    BTFSC   STATUS,2
+    XORLW   CMD_RATE
+    BTFSC   STATUS,ZERO_BIT
     GOTO    DoRate
-    GOTO    DoMove              ;must be 'M'
+    MOVF    rx_command,W
+    XORLW   CMD_BURST
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    DoBurstMove
+    GOTO    DoMove                  ;must be a move
 
 ResetParser:
-    CLRF    rx_state
+    MOVLW   STATE_WAIT_START
+    MOVWF   rx_state
     RETURN
 
-DoId:
-    MOVF    reply_pending,F     ;is a reply already waiting?
-    BTFSS   STATUS,2
-    RETURN                      ;yes, ignore
-    MOVLW   1                   ;queue the ID reply
-    MOVWF   reply_pending
+; COMMANDS
+DoIdentify:
+    MOVF    pending_reply,F         ;is a reply already waiting?
+    BTFSS   STATUS,ZERO_BIT
+    RETURN                          ;yes, ignore
+    MOVLW   REPLY_ID
+    MOVWF   pending_reply
     RETURN
 
 BadValue:
-    MOVF    reply_pending,F
-    BTFSS   STATUS,2
+    MOVF    pending_reply,F
+    BTFSS   STATUS,ZERO_BIT
     RETURN
-    MOVLW   3                   ;queue the bad-value error
-    MOVWF   reply_pending
+    MOVLW   REPLY_BAD_VALUE
+    MOVWF   pending_reply
     RETURN
 
 BusyErr:
-    MOVF    reply_pending,F
-    BTFSS   STATUS,2
+    MOVF    pending_reply,F
+    BTFSS   STATUS,ZERO_BIT
     RETURN
-    MOVLW   6                   ;queue the busy error
-    MOVWF   reply_pending
+    MOVLW   REPLY_BUSY
+    MOVWF   pending_reply
     RETURN
 
 DoStop:
-    BCF     INTCON,7            ;interrupts off
-    BTFSC   INTCON,7            ;make sure they are off
-    GOTO    $-2
-    CLRF    c0h                 ;forget all pulses left
-    CLRF    c0l
-    CLRF    c1h
-    CLRF    c1l
-    BCF     pb,0                ;both pulse pins low
-    BCF     pb,2
-    MOVF    pb,W
-    MOVWF   PORTB               ;put that on the pins
-    BSF     INTCON,7            ;interrupts back on
+    CALL    InterruptsOff
+    CLRF    left_steps_hi           ;forget all pulses left
+    CLRF    left_steps_lo
+    CLRF    right_steps_hi
+    CLRF    right_steps_lo
+    BCF     port_shadow,LEFT_PULSE_BIT      ;both pulse pins low
+    BCF     port_shadow,RIGHT_PULSE_BIT
+    MOVF    port_shadow,W
+    MOVWF   PORTB                   ;put that on the pins
+    BSF     INTCON,GLOBAL_INT_BIT   ;interrupts back on
     RETURN
 
 DoRate:
-    MOVF    rx_buf0,F           ;look at the new divider value
-    BTFSC   STATUS,2            ;zero is not allowed
-    GOTO    BadValue            ;refuse it
-    MOVF    rx_buf0,W
-    MOVWF   divrel              ;new divider reload value (pulse rate = 25000 / N)
+    MOVF    rate_value,F            ;look at the new divider value
+    BTFSC   STATUS,ZERO_BIT         ;zero is not allowed
+    GOTO    BadValue
+    MOVF    rate_value,W
+    MOVWF   tick_divider            ;new divider (pulse rate = 25000 / N)
     RETURN
 
+; ---- timer mode move: one axis, pulses are made by the interrupt ----
 DoMove:
-    MOVF    rx_buf0,W           ;axis number
+    MOVF    move_axis,W
     XORLW   1
-    BTFSC   STATUS,2
-    GOTO    MoveAxis1           ;axis 1
-    MOVF    rx_buf0,F
-    BTFSS   STATUS,2
-    GOTO    BadValue            ;not 0 and not 1
-    MOVF    c0h,W               ;axis 0: is it still moving?
-    IORWF   c0l,W
-    BTFSS   STATUS,2
-    GOTO    BusyErr             ;yes, refuse
-    CALL    MakeAbs             ;mv_h:mv_l = size, mv_neg = sign
-    MOVF    mv_h,W
-    IORWF   mv_l,W
-    BTFSS   STATUS,2            ;size zero?
-    GOTO    Move0Go
-    BSF     done0,0             ;zero move: report done at once
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    DoRightMove             ;axis 1 is the right motor
+    MOVF    move_axis,F
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    BadValue                ;not axis 0 and not axis 1
+    ; left motor
+    MOVF    left_steps_hi,W         ;is it still moving?
+    IORWF   left_steps_lo,W
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    BusyErr                 ;yes, refuse
+    MOVF    move_delta_hi,W         ;load the signed count
+    MOVWF   move_hi
+    MOVF    move_delta_lo,W
+    MOVWF   move_lo
+    CALL    MakeAbs                 ;now move_hi:move_lo = size, move_negative = sign
+    MOVF    move_hi,W
+    IORWF   move_lo,W
+    BTFSS   STATUS,ZERO_BIT         ;size zero?
+    GOTO    StartLeftMove
+    BSF     left_done,0             ;zero move: report done at once
     RETURN
-Move0Go:
-    BCF     INTCON,7            ;interrupts off while we set up
-    BTFSC   INTCON,7
-    GOTO    $-2
-    BSF     pb,1                ;direction pin high = forward
-    BTFSC   mv_neg,0
-    BCF     pb,1                ;negative move: direction low
-    MOVF    pb,W
-    MOVWF   PORTB               ;show the direction
-    CALL    Settle              ;wait about 30 us before pulsing
-    MOVF    mv_h,W
-    MOVWF   c0h                 ;load the pulse count (starts the move)
-    MOVF    mv_l,W
-    MOVWF   c0l
-    BSF     INTCON,7            ;interrupts back on
+StartLeftMove:
+    CALL    InterruptsOff           ;no interrupts while we set up
+    BSF     port_shadow,LEFT_DIR_BIT        ;direction pin high = forward
+    BTFSC   move_negative,0
+    BCF     port_shadow,LEFT_DIR_BIT        ;negative move: direction low
+    MOVF    port_shadow,W
+    MOVWF   PORTB                   ;show the direction
+    CALL    Settle                  ;wait about 30 us before pulsing
+    MOVF    move_hi,W
+    MOVWF   left_steps_hi           ;load the pulse count (this starts the move)
+    MOVF    move_lo,W
+    MOVWF   left_steps_lo
+    BSF     INTCON,GLOBAL_INT_BIT   ;interrupts back on
     RETURN
 
-MoveAxis1:
-    MOVF    c1h,W               ;axis 1: is it still moving?
-    IORWF   c1l,W
-    BTFSS   STATUS,2
+DoRightMove:
+    MOVF    right_steps_hi,W        ;is it still moving?
+    IORWF   right_steps_lo,W
+    BTFSS   STATUS,ZERO_BIT
     GOTO    BusyErr
+    MOVF    move_delta_hi,W
+    MOVWF   move_hi
+    MOVF    move_delta_lo,W
+    MOVWF   move_lo
     CALL    MakeAbs
-    MOVF    mv_h,W
-    IORWF   mv_l,W
-    BTFSS   STATUS,2
-    GOTO    Move1Go
-    BSF     done1,0             ;zero move: report done at once
+    MOVF    move_hi,W
+    IORWF   move_lo,W
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    StartRightMove
+    BSF     right_done,0            ;zero move: report done at once
     RETURN
-Move1Go:
-    BCF     INTCON,7
-    BTFSC   INTCON,7
-    GOTO    $-2
-    BSF     pb,3                ;direction pin high = forward
-    BTFSC   mv_neg,0
-    BCF     pb,3                ;negative move: direction low
-    MOVF    pb,W
+StartRightMove:
+    CALL    InterruptsOff
+    BSF     port_shadow,RIGHT_DIR_BIT
+    BTFSC   move_negative,0
+    BCF     port_shadow,RIGHT_DIR_BIT
+    MOVF    port_shadow,W
     MOVWF   PORTB
     CALL    Settle
-    MOVF    mv_h,W
-    MOVWF   c1h
-    MOVF    mv_l,W
-    MOVWF   c1l
-    BSF     INTCON,7
+    MOVF    move_hi,W
+    MOVWF   right_steps_hi
+    MOVF    move_lo,W
+    MOVWF   right_steps_lo
+    BSF     INTCON,GLOBAL_INT_BIT
     RETURN
 
-;MakeAbs: turns the signed delta in rx_buf1:rx_buf2 into a size and a sign
+; ---- burst move: both axes, interrupts off, pulses made by a delay loop ----
+DoBurstMove:
+    MOVF    left_steps_hi,W         ;is a timer mode move still running?
+    IORWF   left_steps_lo,W
+    IORWF   right_steps_hi,W
+    IORWF   right_steps_lo,W
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    BusyErr                 ;yes, refuse
+    MOVF    burst_in_delay_hi,W     ;a delay of zero is not allowed
+    IORWF   burst_in_delay_lo,W
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    BadValue
+    MOVF    burst_in_delay_hi,W     ;prepare the delay for the loop form
+    MOVWF   delay_hi
+    MOVF    burst_in_delay_lo,W     ;(zero flag is set if the low byte is zero)
+    MOVWF   delay_lo
+    BTFSS   STATUS,ZERO_BIT
+    INCF    delay_hi,F              ;low byte not zero: one extra high round
+    MOVF    burst_in_left_hi,W      ;left count: signed to size and sign
+    MOVWF   move_hi
+    MOVF    burst_in_left_lo,W
+    MOVWF   move_lo
+    CALL    MakeAbs
+    MOVF    move_hi,W
+    MOVWF   left_total_hi
+    MOVF    move_lo,W
+    MOVWF   left_total_lo
+    MOVF    move_negative,W
+    MOVWF   left_negative
+    MOVF    burst_in_right_hi,W     ;right count: signed to size and sign
+    MOVWF   move_hi
+    MOVF    burst_in_right_lo,W
+    MOVWF   move_lo
+    CALL    MakeAbs
+    MOVF    move_hi,W
+    MOVWF   right_total_hi
+    MOVF    move_lo,W
+    MOVWF   right_total_lo
+    MOVF    move_negative,W
+    MOVWF   right_negative
+    MOVF    left_total_hi,W         ;both moves zero?
+    IORWF   left_total_lo,W
+    IORWF   right_total_hi,W
+    IORWF   right_total_lo,W
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    BurstStart              ;no, go
+    BSF     left_done,0             ;nothing to do: report done at once
+    BSF     right_done,0
+    RETURN
+
+BurstStart:
+    CALL    InterruptsOff           ;interrupts stay off for the whole burst
+    BSF     port_shadow,LEFT_DIR_BIT        ;left direction forward
+    BTFSC   left_negative,0
+    BCF     port_shadow,LEFT_DIR_BIT        ;left negative
+    BSF     port_shadow,RIGHT_DIR_BIT       ;right direction forward
+    BTFSC   right_negative,0
+    BCF     port_shadow,RIGHT_DIR_BIT       ;right negative
+    BCF     port_shadow,LEFT_PULSE_BIT      ;both pulse pins low
+    BCF     port_shadow,RIGHT_PULSE_BIT
+    MOVF    port_shadow,W
+    MOVWF   PORTB                   ;show the directions
+    CALL    Settle                  ;wait about 30 us before pulsing
+
+    ; work out how many pulses both axes share, and how many extra the longer axis needs
+    MOVF    left_total_lo,W
+    SUBWF   right_total_lo,W        ;W = right low - left low
+    MOVWF   extra_lo
+    MOVF    left_total_hi,W
+    BTFSS   STATUS,CARRY_BIT        ;borrow from the low byte?
+    INCF    left_total_hi,W         ;yes, take one more off the high byte
+    SUBWF   right_total_hi,W        ;W = right high - left high
+    MOVWF   extra_hi
+    BTFSS   STATUS,CARRY_BIT        ;carry set = right is bigger or equal
+    GOTO    LeftIsLonger
+    MOVF    left_total_hi,W         ;right is longer: shared = left count
+    MOVWF   shared_hi
+    MOVF    left_total_lo,W
+    MOVWF   shared_lo
+    MOVLW   RIGHT_PULSE_MASK        ;the extra pulses go to the right pulse pin
+    MOVWF   extra_pin_mask
+    GOTO    CountsReady
+LeftIsLonger:
+    MOVF    right_total_hi,W        ;left is longer: shared = right count
+    MOVWF   shared_hi
+    MOVF    right_total_lo,W
+    MOVWF   shared_lo
+    MOVF    right_total_lo,W
+    SUBWF   left_total_lo,W         ;W = left low - right low
+    MOVWF   extra_lo
+    MOVF    right_total_hi,W
+    BTFSS   STATUS,CARRY_BIT
+    INCF    right_total_hi,W
+    SUBWF   left_total_hi,W         ;W = left high - right high
+    MOVWF   extra_hi
+    MOVLW   LEFT_PULSE_MASK         ;the extra pulses go to the left pulse pin
+    MOVWF   extra_pin_mask
+
+CountsReady:
+    MOVF    shared_hi,W             ;phase 1: both axes pulse together
+    IORWF   shared_lo,W
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    BurstExtra              ;nothing shared
+    MOVF    port_shadow,W
+    IORLW   BOTH_PULSE_MASK         ;both pulse pins high
+    MOVWF   pins_high
+    MOVF    port_shadow,W
+    MOVWF   pins_low                ;both pulse pins low
+    MOVF    shared_hi,W
+    MOVWF   burst_hi
+    MOVF    shared_lo,W
+    MOVWF   burst_lo
+    CALL    SendPulses
+
+BurstExtra:
+    MOVF    extra_hi,W              ;phase 2: only the longer axis
+    IORWF   extra_lo,W
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    BurstEnd                ;no extra pulses
+    MOVF    port_shadow,W
+    IORWF   extra_pin_mask,W        ;only its pulse pin high
+    MOVWF   pins_high
+    MOVF    port_shadow,W
+    MOVWF   pins_low
+    MOVF    extra_hi,W
+    MOVWF   burst_hi
+    MOVF    extra_lo,W
+    MOVWF   burst_lo
+    CALL    SendPulses
+
+BurstEnd:
+    MOVF    port_shadow,W
+    MOVWF   PORTB                   ;pulse pins low
+    BSF     left_done,0             ;tell the PC both axes are finished
+    BSF     right_done,0
+    BSF     INTCON,GLOBAL_INT_BIT   ;interrupts back on
+    RETURN
+
+;SendPulses: sends burst_hi:burst_lo pulses by writing pins_high, waiting, writing pins_low, waiting
+SendPulses:
+    MOVF    burst_hi,W
+    MOVWF   loop_hi
+    MOVF    burst_lo,W              ;(zero flag is set if the low byte is zero)
+    MOVWF   loop_lo
+    BTFSS   STATUS,ZERO_BIT
+    INCF    loop_hi,F               ;low byte not zero: one extra high round
+PulseLoop:
+    MOVF    pins_high,W
+    MOVWF   PORTB                   ;pulse pin(s) high
+    CALL    WaitHalfPulse
+    MOVF    pins_low,W
+    MOVWF   PORTB                   ;pulse pin(s) low
+    CALL    WaitHalfPulse
+    DECFSZ  loop_lo,F               ;one pulse done
+    GOTO    PulseLoop
+    DECFSZ  loop_hi,F
+    GOTO    PulseLoop
+    RETURN
+
+;WaitHalfPulse: about 3 x n + 9 cycles, where n is the delay from the burst packet
+WaitHalfPulse:
+    MOVF    delay_lo,W
+    MOVWF   wait_lo
+    MOVF    delay_hi,W
+    MOVWF   wait_hi
+WaitLoop:
+    DECFSZ  wait_lo,F
+    GOTO    WaitLoop
+    DECFSZ  wait_hi,F
+    GOTO    WaitLoop
+    RETURN
+
+; HELPERS
+;InterruptsOff: turns interrupts off and makes sure it stuck
+InterruptsOff:
+    BCF     INTCON,GLOBAL_INT_BIT   ;ask for interrupts off
+    BTFSC   INTCON,GLOBAL_INT_BIT   ;did it stick? (an interrupt can sneak in)
+    GOTO    InterruptsOff           ;no, try again
+    RETURN
+
+;MakeAbs: turns the signed count in move_hi:move_lo into a size (same registers) and a sign
 MakeAbs:
-    MOVF    rx_buf1,W
-    MOVWF   mv_h                ;copy high byte
-    MOVF    rx_buf2,W
-    MOVWF   mv_l                ;copy low byte
-    CLRF    mv_neg              ;assume positive
-    BTFSS   mv_h,7              ;top bit set means negative
+    CLRF    move_negative           ;assume positive
+    BTFSS   move_hi,SIGN_BIT        ;top bit set means negative
     RETURN
     MOVLW   1
-    MOVWF   mv_neg              ;remember it is negative
-    COMF    mv_h,F              ;flip all bits
-    COMF    mv_l,F
-    INCF    mv_l,F              ;add one
-    BTFSC   STATUS,2            ;low byte rolled over?
-    INCF    mv_h,F              ;carry into the high byte
+    MOVWF   move_negative           ;remember it is negative
+    COMF    move_hi,F               ;flip all bits
+    COMF    move_lo,F
+    INCF    move_lo,F               ;add one
+    BTFSC   STATUS,ZERO_BIT         ;low byte rolled over?
+    INCF    move_hi,F               ;carry into the high byte
     RETURN
 
 ;Settle: about 30 us so the drive sees the direction before the first pulse
 Settle:
-    MOVLW   50                  ;about 30 us at 20 MHz
-    MOVWF   mv_tmp
+    MOVLW   SETTLE_LOOPS
+    MOVWF   settle_count
 SettleLoop:
-    DECFSZ  mv_tmp,F
+    DECFSZ  settle_count,F
     GOTO    SettleLoop
     RETURN
 
+; REPLIES
 ;ServiceReply: builds the next reply packet when the last one has finished sending
 ServiceReply:
     MOVF    tx_length,W
     SUBWF   tx_count,W
-    BTFSS   STATUS,0            ;still sending?
-    RETURN                      ;yes, wait
-    MOVF    reply_pending,W
-    BTFSC   STATUS,2            ;no error or ID waiting?
-    GOTO    CheckDone           ;then look for finished moves
-    XORLW   1
-    BTFSC   STATUS,2
+    BTFSS   STATUS,CARRY_BIT        ;still sending?
+    RETURN                          ;yes, wait
+    MOVF    pending_reply,W
+    BTFSC   STATUS,ZERO_BIT         ;no identity or error waiting?
+    GOTO    CheckDone               ;then look for finished moves
+    XORLW   REPLY_ID
+    BTFSC   STATUS,ZERO_BIT
     GOTO    BuildId
-    MOVF    reply_pending,W
-    XORLW   3
-    BTFSC   STATUS,2
+    MOVF    pending_reply,W
+    XORLW   REPLY_BAD_VALUE
+    BTFSC   STATUS,ZERO_BIT
     GOTO    BuildBadValue
-    MOVF    reply_pending,W
-    XORLW   4
-    BTFSC   STATUS,2
+    MOVF    pending_reply,W
+    XORLW   REPLY_FRAMING
+    BTFSC   STATUS,ZERO_BIT
     GOTO    BuildFraming
-    MOVF    reply_pending,W
-    XORLW   5
-    BTFSC   STATUS,2
+    MOVF    pending_reply,W
+    XORLW   REPLY_OVERRUN
+    BTFSC   STATUS,ZERO_BIT
     GOTO    BuildOverrun
-    GOTO    BuildBusy           ;must be 6
+    GOTO    BuildBusy               ;must be busy
 
 CheckDone:
-    MOVF    done0,F             ;axis 0 finished?
-    BTFSS   STATUS,2
-    GOTO    BuildDone0
-    MOVF    done1,F             ;axis 1 finished?
-    BTFSS   STATUS,2
-    GOTO    BuildDone1
-    RETURN                      ;nothing to say
+    MOVF    left_done,F             ;left axis finished?
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    BuildDoneLeft
+    MOVF    right_done,F            ;right axis finished?
+    BTFSS   STATUS,ZERO_BIT
+    GOTO    BuildDoneRight
+    RETURN                          ;nothing to say
 
-BuildId:                        ;24 49 02 33 75
-    MOVLW   0x24
-    MOVWF   tx_data0
-    MOVLW   0x49
-    MOVWF   tx_data1
-    MOVLW   0x02
-    MOVWF   tx_data2
-    MOVLW   0x33
-    MOVWF   tx_data3
-    MOVLW   0x75
-    MOVWF   tx_data4
+BuildId:                            ;24 49 02 33 75
+    MOVLW   PACKET_START
+    MOVWF   tx_byte0
+    MOVLW   CMD_IDENTIFY
+    MOVWF   tx_byte1
+    MOVLW   2
+    MOVWF   tx_byte2
+    MOVLW   ID_BYTE_A
+    MOVWF   tx_byte3
+    MOVLW   ID_BYTE_B
+    MOVWF   tx_byte4
     MOVLW   5
     GOTO    FinishBuild
 
-BuildDone0:                     ;24 44 01 00
-    CLRF    done0
-    CLRF    tx_data3            ;axis 0
+BuildDoneLeft:                      ;24 44 01 00
+    CLRF    left_done
+    CLRF    tx_byte3                ;axis 0
     GOTO    BuildDoneCommon
-BuildDone1:                     ;24 44 01 01
-    CLRF    done1
+BuildDoneRight:                     ;24 44 01 01
+    CLRF    right_done
     MOVLW   1
-    MOVWF   tx_data3            ;axis 1
+    MOVWF   tx_byte3                ;axis 1
 BuildDoneCommon:
-    MOVLW   0x24
-    MOVWF   tx_data0
-    MOVLW   0x44
-    MOVWF   tx_data1
-    MOVLW   0x01
-    MOVWF   tx_data2
+    MOVLW   PACKET_START
+    MOVWF   tx_byte0
+    MOVLW   REPLY_DONE_LETTER
+    MOVWF   tx_byte1
+    MOVLW   1
+    MOVWF   tx_byte2
     MOVLW   4
     GOTO    FinishBuild
 
-BuildBadValue:                  ;24 45 02 06 02
-    MOVLW   0x06
-    MOVWF   tx_data3
-    MOVLW   0x02
-    MOVWF   tx_data4
-    GOTO    BuildErrCommon
-BuildBusy:                      ;24 45 02 06 01
-    MOVLW   0x06
-    MOVWF   tx_data3
-    MOVLW   0x01
-    MOVWF   tx_data4
-    GOTO    BuildErrCommon
-BuildFraming:                   ;24 45 02 01 00
-    MOVLW   0x01
-    MOVWF   tx_data3
-    CLRF    tx_data4
-    GOTO    BuildErrCommon
-BuildOverrun:                   ;24 45 02 02 00
-    MOVLW   0x02
-    MOVWF   tx_data3
-    CLRF    tx_data4
-BuildErrCommon:
-    MOVLW   0x24
-    MOVWF   tx_data0
-    MOVLW   0x45
-    MOVWF   tx_data1
-    MOVLW   0x02
-    MOVWF   tx_data2
+BuildBadValue:                      ;24 45 02 06 02
+    MOVLW   6
+    MOVWF   tx_byte3
+    MOVLW   2
+    MOVWF   tx_byte4
+    GOTO    BuildErrorCommon
+BuildBusy:                          ;24 45 02 06 01
+    MOVLW   6
+    MOVWF   tx_byte3
+    MOVLW   1
+    MOVWF   tx_byte4
+    GOTO    BuildErrorCommon
+BuildFraming:                       ;24 45 02 01 00
+    MOVLW   1
+    MOVWF   tx_byte3
+    CLRF    tx_byte4
+    GOTO    BuildErrorCommon
+BuildOverrun:                       ;24 45 02 02 00
+    MOVLW   2
+    MOVWF   tx_byte3
+    CLRF    tx_byte4
+BuildErrorCommon:
+    MOVLW   PACKET_START
+    MOVWF   tx_byte0
+    MOVLW   REPLY_ERROR_LETTER
+    MOVWF   tx_byte1
+    MOVLW   2
+    MOVWF   tx_byte2
     MOVLW   5
 FinishBuild:
-    MOVWF   tx_length           ;how many bytes to send
-    CLRF    tx_count            ;none sent yet
-    CLRF    reply_pending       ;this reply is now being sent
+    MOVWF   tx_length               ;how many bytes to send
+    CLRF    tx_count                ;none sent yet
+    CLRF    pending_reply           ;this reply is now being sent
     RETURN
 
 ;ServiceTx: send the next reply byte when the transmitter is free
 ServiceTx:
     MOVF    tx_length,W
     SUBWF   tx_count,W
-    BTFSC   STATUS,0            ;all sent?
+    BTFSC   STATUS,CARRY_BIT        ;all sent?
     RETURN
-    BTFSS   PIR1,4              ;transmitter empty?
-    RETURN                      ;no, try later
-    MOVLW   tx_data0
-    ADDWF   tx_count,W          ;address of the next byte
+    BTFSS   PIR1,TX_READY_BIT       ;transmitter free?
+    RETURN                          ;no, try later
+    MOVLW   tx_byte0
+    ADDWF   tx_count,W              ;address of the next byte
     MOVWF   FSR
-    MOVF    INDF,W              ;read it
-    MOVWF   TXREG               ;send it
+    MOVF    INDF,W                  ;read it
+    MOVWF   TXREG                   ;send it
     INCF    tx_count,F
     RETURN
 
-;Interrupt: runs every 20 us (50 kHz). A divider (divrel) lets only every Nth tick through.
-;Each tick that gets through flips a pulse pin: high on one, low on the next.
-;One pulse = one count taken off on the falling edge, so pulse rate = 25000 / N.
-IsrHandler:
-    MOVWF   W_TEMP              ;save W
+; INTERRUPT (timer mode pulses)
+; Runs every 20 us (50 kHz). The divider lets only every Nth tick through.
+; Each tick that gets through flips a pulse pin: high on one, low on the next.
+; One pulse = one count taken off on the falling edge, so pulse rate = 25000 / N.
+InterruptHandler:
+    MOVWF   SAVED_W                 ;save W
     SWAPF   STATUS,W
-    MOVWF   STATUS_TEMP         ;save STATUS
-    BANKSEL PIR1                ;bank 0
-    BTFSS   PIR1,1              ;Timer2 tick?
-    GOTO    IsrExit
-    BCF     PIR1,1              ;clear the flag
+    MOVWF   SAVED_STATUS            ;save STATUS
+    BANKSEL PIR1                    ;bank 0
+    BTFSS   PIR1,TIMER2_FLAG_BIT    ;was it the Timer2 tick?
+    GOTO    InterruptExit
+    BCF     PIR1,TIMER2_FLAG_BIT    ;clear the flag
 
-    DECFSZ  divcnt,F            ;count the divider down, skip the next line at zero
-    GOTO    IsrExit             ;not time to act yet
-    MOVF    divrel,W            ;time to act: reload the divider
-    MOVWF   divcnt
+    DECFSZ  tick_countdown,F        ;count the divider down, skip the next line at zero
+    GOTO    InterruptExit           ;not time to act yet
+    MOVF    tick_divider,W          ;time to act: reload the divider
+    MOVWF   tick_countdown
 
-    MOVF    c0h,W               ;---- axis 0 ----
-    IORWF   c0l,W
-    BTFSC   STATUS,2            ;nothing left to send?
-    GOTO    Axis1Step
-    BTFSS   pb,0                ;pulse pin low?
-    GOTO    A0Rise              ;yes, raise it
-    BCF     pb,0                ;pulse pin high, so end the pulse
-    MOVF    c0l,F
-    BTFSC   STATUS,2            ;low byte zero?
-    DECF    c0h,F               ;borrow from the high byte
-    DECF    c0l,F               ;one pulse done
-    MOVF    c0h,W
-    IORWF   c0l,W
-    BTFSC   STATUS,2            ;was that the last one?
-    BSF     done0,0             ;tell the main loop
-    GOTO    Axis1Step
-A0Rise:
-    BSF     pb,0                ;start a pulse
+    MOVF    left_steps_hi,W         ;---- left axis ----
+    IORWF   left_steps_lo,W
+    BTFSC   STATUS,ZERO_BIT         ;nothing left to send?
+    GOTO    RightStep
+    BTFSS   port_shadow,LEFT_PULSE_BIT  ;pulse pin low?
+    GOTO    LeftPulseRise               ;yes, raise it
+    BCF     port_shadow,LEFT_PULSE_BIT  ;pulse pin high, so end the pulse
+    MOVF    left_steps_lo,F
+    BTFSC   STATUS,ZERO_BIT         ;low byte zero?
+    DECF    left_steps_hi,F         ;borrow from the high byte
+    DECF    left_steps_lo,F         ;one pulse done
+    MOVF    left_steps_hi,W
+    IORWF   left_steps_lo,W
+    BTFSC   STATUS,ZERO_BIT         ;was that the last one?
+    BSF     left_done,0             ;tell the main loop
+    GOTO    RightStep
+LeftPulseRise:
+    BSF     port_shadow,LEFT_PULSE_BIT  ;start a pulse
 
-Axis1Step:
-    MOVF    c1h,W               ;---- axis 1 ----
-    IORWF   c1l,W
-    BTFSC   STATUS,2
+RightStep:
+    MOVF    right_steps_hi,W        ;---- right axis ----
+    IORWF   right_steps_lo,W
+    BTFSC   STATUS,ZERO_BIT
     GOTO    PortOut
-    BTFSS   pb,2
-    GOTO    A1Rise
-    BCF     pb,2
-    MOVF    c1l,F
-    BTFSC   STATUS,2
-    DECF    c1h,F
-    DECF    c1l,F
-    MOVF    c1h,W
-    IORWF   c1l,W
-    BTFSC   STATUS,2
-    BSF     done1,0
+    BTFSS   port_shadow,RIGHT_PULSE_BIT
+    GOTO    RightPulseRise
+    BCF     port_shadow,RIGHT_PULSE_BIT
+    MOVF    right_steps_lo,F
+    BTFSC   STATUS,ZERO_BIT
+    DECF    right_steps_hi,F
+    DECF    right_steps_lo,F
+    MOVF    right_steps_hi,W
+    IORWF   right_steps_lo,W
+    BTFSC   STATUS,ZERO_BIT
+    BSF     right_done,0
     GOTO    PortOut
-A1Rise:
-    BSF     pb,2
+RightPulseRise:
+    BSF     port_shadow,RIGHT_PULSE_BIT
 
 PortOut:
-    MOVF    pb,W
-    MOVWF   PORTB               ;one write puts all four pins out
-IsrExit:
-    SWAPF   STATUS_TEMP,W
-    MOVWF   STATUS              ;restore STATUS
-    SWAPF   W_TEMP,F
-    SWAPF   W_TEMP,W            ;restore W
+    MOVF    port_shadow,W
+    MOVWF   PORTB                   ;one write puts all four pins out
+InterruptExit:
+    SWAPF   SAVED_STATUS,W
+    MOVWF   STATUS                  ;restore STATUS
+    SWAPF   SAVED_W,F
+    SWAPF   SAVED_W,W               ;restore W
     RETFIE
 
     END

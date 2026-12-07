@@ -2348,12 +2348,9 @@ tx_data4 EQU 0x24 ;reply byte 4
 tx_data5 EQU 0x25 ;reply byte 5
 rx_byte EQU 0x26 ;latest received byte
 rx_state EQU 0x27 ;0 wait '$', 1 command, 2 length, 3 data bytes
-rx_command EQU 0x28 ;'I' 0x49, 'M' 0x4D, 'R' 0x52, 'X' 0x58
+rx_command EQU 0x28 ;'I' 0x49, 'M' 0x4D, 'R' 0x52, 'X' 0x58, 'B' 0x42
 rx_len EQU 0x29 ;payload length from the packet
 rx_count EQU 0x2A ;payload bytes received so far
-rx_buf0 EQU 0x2B ;payload byte 0 (axis, or rate value)
-rx_buf1 EQU 0x2C ;payload byte 1 (delta high)
-rx_buf2 EQU 0x2D ;payload byte 2 (delta low)
 reply_pending EQU 0x2E ;0 none, 1 ID, 3 bad value, 4 framing, 5 overrun, 6 busy
 tx_length EQU 0x2F ;bytes in the reply packet
 tx_count EQU 0x30 ;bytes already sent
@@ -2370,11 +2367,41 @@ mv_neg EQU 0x3A ;bit0 = 1 if the move was negative
 mv_tmp EQU 0x3B ;counter for the short delay
 divcnt EQU 0x3C ;speed divider: counts fast ticks down to zero
 divrel EQU 0x3D ;speed divider reload value N (1 to 255)
+rx_buf0 EQU 0x40 ;payload byte 0 (axis, rate value, or burst delay high)
+rx_buf1 EQU 0x41 ;payload byte 1 (delta high, or burst delay low)
+rx_buf2 EQU 0x42 ;payload byte 2 (delta low, or burst left high)
+rx_buf3 EQU 0x43 ;payload byte 3 (burst left low)
+rx_buf4 EQU 0x44 ;payload byte 4 (burst right high)
+rx_buf5 EQU 0x45 ;payload byte 5 (burst right low)
+dly_h EQU 0x46 ;burst delay count, high (loop form)
+dly_l EQU 0x47 ;burst delay count, low (loop form)
+t_h EQU 0x48 ;working copy of the delay, high
+t_l EQU 0x49 ;working copy of the delay, low
+cnt_h EQU 0x4A ;burst pulse counter, high (loop form)
+cnt_l EQU 0x4B ;burst pulse counter, low
+hiA EQU 0x4C ;PORTB value with the pulse pins high
+loA EQU 0x4D ;PORTB value with the pulse pins low
+bc_h EQU 0x4E ;pulses wanted for this burst, high
+bc_l EQU 0x4F ;pulses wanted for this burst, low
+nl_h EQU 0x50 ;left pulses, high
+nl_l EQU 0x51 ;left pulses, low
+nr_h EQU 0x52 ;right pulses, high
+nr_l EQU 0x53 ;right pulses, low
+com_h EQU 0x54 ;pulses both axes share, high
+com_l EQU 0x55 ;pulses both axes share, low
+rem_h EQU 0x56 ;leftover pulses on the longer axis, high
+rem_l EQU 0x57 ;leftover pulses on the longer axis, low
+remmask EQU 0x58 ;pulse pin of the longer axis (bit0 left, bit2 right)
+neg_l EQU 0x59 ;bit0 = left move is negative
+neg_r EQU 0x5A ;bit0 = right move is negative
 
-; Packets ('$' 0x24, 'I' 0x49, 'M' 0x4D, 'R' 0x52, 'X' 0x58, 'D' 0x44, 'E' 0x45)
+; Packets ('$' 0x24, 'I' 0x49, 'M' 0x4D, 'R' 0x52, 'X' 0x58, 'B' 0x42, 'D' 0x44, 'E' 0x45)
 ; ID request 24 49 00 reply 24 49 02 33 75
 ; Move 24 4D 03 AXIS DH DL reply 24 44 01 AXIS when finished
 ; Set rate 24 52 01 N N = 1..255, pulse rate = 25000/N Hz
+; Burst 24 42 06 NH NL LH LL RH RL both axes, signed counts, delay n = NH:NL (1..65535)
+; pulse rate = 5000000 / (6n + 25) Hz, no Stop while it runs
+; replies 24 44 01 00 and 24 44 01 01 when finished
 ; Stop 24 58 00 no reply
 ; Errors 24 45 02 06 01 busy, 24 45 02 06 02 bad value,
 ; 24 45 02 01 00 framing, 24 45 02 02 00 overrun
@@ -2516,6 +2543,10 @@ StateCommand:
     BTFSC STATUS,2
     GOTO CmdOk
     MOVF rx_command,W
+    XORLW 0x42 ;'B'?
+    BTFSC STATUS,2
+    GOTO CmdOk
+    MOVF rx_command,W
     XORLW 0x58 ;'X'?
     BTFSS STATUS,2
     GOTO ResetParser ;unknown command, start over
@@ -2535,10 +2566,20 @@ StateLength:
     XORLW 0x52 ;rate needs length 1
     BTFSC STATUS,2
     GOTO LenCheck1
+    MOVF rx_command,W
+    XORLW 0x42 ;burst needs length 6
+    BTFSC STATUS,2
+    GOTO LenCheck6
     MOVF rx_len,F ;'I' and 'X' need length 0
     BTFSS STATUS,2
     GOTO ResetParser ;wrong length
     GOTO Dispatch ;no payload, run it now
+LenCheck6:
+    MOVF rx_len,W
+    XORLW 6
+    BTFSS STATUS,2
+    GOTO ResetParser ;wrong length
+    GOTO StartData
 LenCheck3:
     MOVF rx_len,W
     XORLW 3
@@ -2582,6 +2623,10 @@ Dispatch: ;a whole packet has arrived
     XORLW 0x52 ;'R'?
     BTFSC STATUS,2
     GOTO DoRate
+    MOVF rx_command,W
+    XORLW 0x42 ;'B'?
+    BTFSC STATUS,2
+    GOTO DoBurst
     GOTO DoMove ;must be 'M'
 
 ResetParser:
@@ -2698,6 +2743,175 @@ Move1Go:
     MOVF mv_l,W
     MOVWF c1l
     BSF INTCON,7
+    RETURN
+
+;DoBurst: both axes at once, as fast as the delay allows, with interrupts off.
+;Packet payload: delay high, delay low, left high, left low, right high, right low.
+DoBurst:
+    MOVF c0h,W ;is a timed move still running?
+    IORWF c0l,W
+    IORWF c1h,W
+    IORWF c1l,W
+    BTFSS STATUS,2
+    GOTO BusyErr ;yes, refuse
+    MOVF rx_buf0,W ;delay high byte
+    IORWF rx_buf1,W ;or delay low byte
+    BTFSC STATUS,2 ;delay of zero?
+    GOTO BadValue ;refuse it
+    MOVF rx_buf0,W
+    MOVWF dly_h ;delay high
+    MOVF rx_buf1,W ;delay low (Z is set if it is zero)
+    MOVWF dly_l
+    BTFSS STATUS,2 ;low byte zero?
+    INCF dly_h,F ;no: one extra high round for the loop form
+    MOVF rx_buf2,W ;left delta high
+    MOVWF rx_buf1 ;put it where MakeAbs reads it
+    MOVF rx_buf3,W ;left delta low
+    MOVWF rx_buf2
+    CALL MakeAbs ;size in mv_h:mv_l, sign in mv_neg
+    MOVF mv_h,W
+    MOVWF nl_h
+    MOVF mv_l,W
+    MOVWF nl_l
+    MOVF mv_neg,W
+    MOVWF neg_l
+    MOVF rx_buf4,W ;right delta high
+    MOVWF rx_buf1
+    MOVF rx_buf5,W ;right delta low
+    MOVWF rx_buf2
+    CALL MakeAbs
+    MOVF mv_h,W
+    MOVWF nr_h
+    MOVF mv_l,W
+    MOVWF nr_l
+    MOVF mv_neg,W
+    MOVWF neg_r
+    MOVF nl_h,W ;both moves zero?
+    IORWF nl_l,W
+    IORWF nr_h,W
+    IORWF nr_l,W
+    BTFSS STATUS,2
+    GOTO BurstGo ;no, go
+    BSF done0,0 ;nothing to do: report done at once
+    BSF done1,0
+    RETURN
+BurstGo:
+    BCF INTCON,7 ;interrupts off for the whole burst
+    BTFSC INTCON,7
+    GOTO $-2
+    BSF pb,1 ;left direction forward
+    BTFSC neg_l,0
+    BCF pb,1 ;left negative
+    BSF pb,3 ;right direction forward
+    BTFSC neg_r,0
+    BCF pb,3 ;right negative
+    BCF pb,0 ;both pulse pins low
+    BCF pb,2
+    MOVF pb,W
+    MOVWF PORTB ;show the directions
+    CALL Settle ;wait about 30 us before pulsing
+    MOVF nl_l,W ;---- work out the shared and leftover pulses ----
+    SUBWF nr_l,W ;W = right low - left low
+    MOVWF rem_l
+    MOVF nl_h,W
+    BTFSS STATUS,0 ;borrow from the low byte?
+    INCF nl_h,W ;yes, take one more off the high byte
+    SUBWF nr_h,W ;W = right high - left high
+    MOVWF rem_h
+    BTFSS STATUS,0 ;carry set = right is bigger or equal
+    GOTO LeftBigger
+    MOVF nl_h,W ;right is bigger: shared count = left count
+    MOVWF com_h
+    MOVF nl_l,W
+    MOVWF com_l
+    MOVLW 0b00000100 ;leftover pulses go to the right pulse pin
+    MOVWF remmask
+    GOTO CompDone
+LeftBigger:
+    MOVF nr_h,W ;left is bigger: shared count = right count
+    MOVWF com_h
+    MOVF nr_l,W
+    MOVWF com_l
+    MOVF nr_l,W
+    SUBWF nl_l,W ;W = left low - right low
+    MOVWF rem_l
+    MOVF nr_h,W
+    BTFSS STATUS,0
+    INCF nr_h,W
+    SUBWF nl_h,W ;W = left high - right high
+    MOVWF rem_h
+    MOVLW 0b00000001 ;leftover pulses go to the left pulse pin
+    MOVWF remmask
+CompDone:
+    MOVF com_h,W ;---- phase 1: both axes pulse together ----
+    IORWF com_l,W
+    BTFSC STATUS,2
+    GOTO BurstRem ;nothing shared
+    MOVF pb,W
+    IORLW 0b00000101 ;both pulse bits high
+    MOVWF hiA
+    MOVF pb,W
+    MOVWF loA ;pulse bits low
+    MOVF com_h,W
+    MOVWF bc_h
+    MOVF com_l,W
+    MOVWF bc_l
+    CALL Burst
+BurstRem:
+    MOVF rem_h,W ;---- phase 2: only the longer axis ----
+    IORWF rem_l,W
+    BTFSC STATUS,2
+    GOTO BurstEnd ;no leftover
+    MOVF pb,W
+    IORWF remmask,W ;its pulse bit high
+    MOVWF hiA
+    MOVF pb,W
+    MOVWF loA
+    MOVF rem_h,W
+    MOVWF bc_h
+    MOVF rem_l,W
+    MOVWF bc_l
+    CALL Burst
+BurstEnd:
+    MOVF pb,W
+    MOVWF PORTB ;pulse pins low
+    BSF done0,0 ;tell the PC both axes are finished
+    BSF done1,0
+    BSF INTCON,7 ;interrupts back on
+    RETURN
+
+;Burst: sends bc_h:bc_l pulses, writing hiA then loA to PORTB with a delay between.
+Burst:
+    MOVF bc_h,W
+    MOVWF cnt_h
+    MOVF bc_l,W ;Z is set if the low byte is zero
+    MOVWF cnt_l
+    BTFSS STATUS,2
+    INCF cnt_h,F ;low byte not zero: one extra high round for the loop form
+BurstLoop:
+    MOVF hiA,W
+    MOVWF PORTB ;pulse high
+    CALL Delay
+    MOVF loA,W
+    MOVWF PORTB ;pulse low
+    CALL Delay
+    DECFSZ cnt_l,F ;one pulse done
+    GOTO BurstLoop
+    DECFSZ cnt_h,F
+    GOTO BurstLoop
+    RETURN
+
+;Delay: about 3n + 9 cycles, where n is the delay count from the packet
+Delay:
+    MOVF dly_l,W
+    MOVWF t_l
+    MOVF dly_h,W
+    MOVWF t_h
+DelayLoop:
+    DECFSZ t_l,F
+    GOTO DelayLoop
+    DECFSZ t_h,F
+    GOTO DelayLoop
     RETURN
 
 ;MakeAbs: turns the signed delta in rx_buf1:rx_buf2 into a size and a sign
