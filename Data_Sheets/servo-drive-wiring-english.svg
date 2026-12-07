@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1380" viewBox="0 0 1800 1380" role="img" aria-labelledby="title desc">
+<title id="title">Servo Drive Wiring Diagram — English Redraw</title>
+<desc id="desc">English redraw of the supplied servo drive wiring diagram. It shows host controller signals into CN1, motor power output, encoder wiring at CN2, and configuration notes.</desc>
+<defs>
+  <style>
+    text{font-family:Arial,Helvetica,sans-serif;fill:#172b3a}
+    .title{font-size:36px;font-weight:700}.sub{font-size:18px;fill:#536879}
+    .head{font-size:22px;font-weight:700}.label{font-size:17px}.small{font-size:15px;fill:#405669}
+    .pin{font-size:16px;font-weight:700;fill:#075985}.value{font-size:16px}
+    .panel{fill:#fff;stroke:#b8c8d3;stroke-width:2}.band{fill:#eaf2f7}
+    .wire{fill:none;stroke:#1877a8;stroke-width:3}.wire2{fill:none;stroke:#d18024;stroke-width:3}
+    .rule{stroke:#d8e1e8;stroke-width:1.5}.tag{fill:#e5f2f8;stroke:#9fc6d9;stroke-width:1.5}
+    .warn{fill:#fff3d7;stroke:#e4bd64;stroke-width:2}.note{fill:#f3f6f8;stroke:#c8d3da;stroke-width:1.5}
+  </style>
+  <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1877a8"/></marker>
+  <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#d18024"/></marker>
+</defs>
+<rect width="1800" height="1380" fill="#f6f9fb"/>
+<text x="54" y="62" class="title">Servo Drive Wiring — English Redraw</text>
+<text x="55" y="96" class="sub">Signal and connector map from the supplied diagram · CN1 (DB44) · CN2 (1394-6)</text>
+
+<!-- left signal map -->
+<rect x="45" y="125" width="805" height="1050" rx="14" class="panel"/>
+<rect x="45" y="125" width="805" height="55" rx="14" class="band"/>
+<text x="70" y="161" class="head">Host controller ↔ CN1 drive interface</text>
+<text x="73" y="207" class="small">CN1 is the drive’s 44-pin command / I/O connector.</text>
+
+<text x="75" y="249" class="head">Analog command input</text>
+<text x="78" y="281" class="label">Host analog output: DA+ / DA− / DA ground</text>
+<text x="78" y="307" class="small">AS+ (26) ← DA+     ·     AS− (10) ← DA−     ·     GNDA (11) ← ground</text>
+<text x="78" y="332" class="small">Command range: 0–10 V or ±10 V. For 0–10 V, connect DA+ and DA ground.</text>
+<line x1="72" y1="350" x2="822" y2="350" class="rule"/>
+
+<text x="75" y="385" class="head">Digital inputs · 24 V common</text>
+<text x="78" y="416" class="small">External +24 V → COM+ (31)</text>
+<text x="100" y="449" class="pin">DI1 · pin 16</text><text x="280" y="449" class="value">SON — Servo enable</text>
+<text x="100" y="480" class="pin">DI2 · pin 1</text><text x="280" y="480" class="value">ACLR — Alarm clear</text>
+<text x="100" y="511" class="pin">DI3 · pin 17</text><text x="280" y="511" class="value">CCWL — CCW travel inhibit</text>
+<text x="100" y="542" class="pin">DI4 · pin 2</text><text x="280" y="542" class="value">CWL — CW travel inhibit</text>
+<line x1="72" y1="561" x2="822" y2="561" class="rule"/>
+
+<text x="75" y="596" class="head">Digital outputs</text>
+<text x="100" y="628" class="pin">DO1 · pin 20</text><text x="280" y="628" class="value">RDY — Servo ready</text>
+<text x="100" y="659" class="pin">DO2 · pin 5</text><text x="280" y="659" class="value">ALM — Servo alarm</text>
+<text x="100" y="690" class="pin">DO3 · pin 21</text><text x="280" y="690" class="value">COIN — Positioning complete / second zero return</text>
+<text x="100" y="721" class="pin">DO4 · pin 6</text><text x="280" y="721" class="value">BRK — Mechanical brake release</text>
+<text x="100" y="752" class="pin">DO COM · pin 23</text><text x="280" y="752" class="value">Output common</text>
+<line x1="72" y1="773" x2="822" y2="773" class="rule"/>
+
+<text x="75" y="808" class="head">Pulse + direction command inputs</text>
+<rect x="73" y="828" width="748" height="122" rx="10" class="warn"/>
+<text x="94" y="857" class="label" font-weight="700">Choose one voltage pair for each signal. Do not mix 5 V and 24 V inputs.</text>
+<text x="94" y="888" class="small">Pulse: 24 V PS+ → PULS+(24V) pin 39   |   5 V P+ → PULS+(5V) pin 25   |   P− → PULS− pin 9</text>
+<text x="94" y="920" class="small">Direction: 24 V DIR+ → SIGN+(24V) pin 38   |   5 V D+ → SIGN+(5V) pin 24   |   D− → SIGN− pin 8</text>
+<text x="75" y="991" class="head">Encoder feedback outputs · differential</text>
+<text x="98" y="1023" class="small">OA+ pin 13 / OA− pin 28     ·     OB+ pin 14 / OB− pin 29</text>
+<text x="98" y="1052" class="small">OZ+ pin 15 / OZ− pin 30     ·     CZ pin 27 (Z / home-return signal)</text>
+<text x="98" y="1081" class="small">Signal ground GND pin 12     ·     FG = connector shell / shield ground</text>
+<text x="75" y="1126" class="head">RS-485 communication</text>
+<text x="350" y="1126" class="small">485_A pin 40     ·     485_B pin 41     ·     485 ground pin 42</text>
+
+<!-- center drive -->
+<rect x="890" y="125" width="390" height="1050" rx="14" class="panel"/>
+<rect x="890" y="125" width="390" height="55" rx="14" class="band"/>
+<text x="920" y="161" class="head">Servo drive</text>
+<rect x="955" y="218" width="260" height="862" rx="18" fill="#edf3f6" stroke="#7993a3" stroke-width="3"/>
+<text x="1021" y="270" class="head">SERVO</text><text x="1030" y="300" class="head">DRIVE</text>
+<rect x="994" y="336" width="184" height="68" rx="7" fill="#fff" stroke="#78909f" stroke-width="2"/>
+<text x="1044" y="365" class="label" font-weight="700">CN1 · DB44</text><text x="1021" y="390" class="small">command / I/O</text>
+<rect x="994" y="449" width="184" height="68" rx="7" fill="#fff" stroke="#78909f" stroke-width="2"/>
+<text x="1044" y="478" class="label" font-weight="700">CN2</text><text x="1016" y="503" class="small">encoder · 1394-6</text>
+<text x="1003" y="596" class="small">Controller command signals</text>
+<path d="M850 270H945" class="wire" marker-end="url(#arrow)"/>
+<path d="M850 450H945" class="wire" marker-end="url(#arrow)"/>
+<path d="M850 860H945" class="wire" marker-end="url(#arrow)"/>
+<path d="M850 1040H945" class="wire" marker-end="url(#arrow)"/>
+<text x="993" y="665" class="small">U / V / W = motor phases</text>
+<text x="993" y="693" class="small">PE = protective earth</text>
+<circle cx="1005" cy="765" r="8" fill="#1877a8"/><text x="1025" y="771" class="small">Signal wiring</text>
+<circle cx="1005" cy="803" r="8" fill="#d18024"/><text x="1025" y="809" class="small">Motor power / encoder supply</text>
+<text x="987" y="1000" class="small">Confirm the drive’s exact model</text><text x="987" y="1024" class="small">and manual before wiring.</text>
+
+<!-- right motor and encoder -->
+<rect x="1320" y="125" width="435" height="1050" rx="14" class="panel"/>
+<rect x="1320" y="125" width="435" height="55" rx="14" class="band"/>
+<text x="1350" y="161" class="head">Motor + encoder</text>
+<text x="1350" y="216" class="head">Motor power output</text>
+<text x="1355" y="252" class="small">Drive terminals → motor terminals</text>
+<text x="1370" y="293" class="pin">U</text><text x="1510" y="293" class="value">→ U</text>
+<text x="1370" y="328" class="pin">V</text><text x="1510" y="328" class="value">→ V</text>
+<text x="1370" y="363" class="pin">W</text><text x="1510" y="363" class="value">→ W</text>
+<text x="1370" y="398" class="pin">PE</text><text x="1510" y="398" class="value">→ PE / protective earth</text>
+<path d="M1280 292H1385" class="wire2" marker-end="url(#arrow2)"/><path d="M1280 327H1385" class="wire2" marker-end="url(#arrow2)"/><path d="M1280 362H1385" class="wire2" marker-end="url(#arrow2)"/><path d="M1280 397H1385" class="wire2" marker-end="url(#arrow2)"/>
+<line x1="1348" y1="428" x2="1727" y2="428" class="rule"/>
+<text x="1350" y="467" class="head">Encoder connection · CN2</text>
+<text x="1350" y="497" class="small">Drive CN2 (1394-6) ↔ motor encoder</text>
+<text x="1360" y="541" class="pin">Pin 5</text><text x="1470" y="541" class="value">5V</text><text x="1590" y="541" class="value">→ 5V</text>
+<text x="1360" y="574" class="pin">Pin 6</text><text x="1470" y="574" class="value">0V</text><text x="1590" y="574" class="value">→ 0V</text>
+<text x="1360" y="607" class="pin">Pin 1</text><text x="1470" y="607" class="value">D+</text><text x="1590" y="607" class="value">→ SD+</text>
+<text x="1360" y="640" class="pin">Pin 2</text><text x="1470" y="640" class="value">D−</text><text x="1590" y="640" class="value">→ SD−</text>
+<text x="1360" y="673" class="pin">E+</text><text x="1470" y="673" class="value">Encoder battery +</text>
+<text x="1360" y="706" class="pin">E−</text><text x="1470" y="706" class="value">Encoder battery −</text>
+<text x="1360" y="739" class="pin">Shell</text><text x="1470" y="739" class="value">PE / shield shell</text>
+<rect x="1348" y="777" width="379" height="98" rx="10" class="warn"/>
+<text x="1367" y="809" class="small" font-weight="700">E+ and E− connect to the positive and</text>
+<text x="1367" y="836" class="small" font-weight="700">negative terminals of the encoder battery.</text>
+<line x1="1348" y1="901" x2="1727" y2="901" class="rule"/>
+<text x="1350" y="940" class="head">Signal quality</text>
+<text x="1350" y="975" class="small">Use twisted pairs for differential encoder</text>
+<text x="1350" y="1002" class="small">signals. Connect the cable shield to FG.</text>
+<text x="1350" y="1054" class="small">CN2 pinout can vary by encoder model.</text>
+<text x="1350" y="1082" class="small">Check the motor/drive documentation.</text>
+
+<!-- footer notes -->
+<rect x="45" y="1195" width="1710" height="145" rx="14" class="note"/>
+<text x="72" y="1235" class="head">Configuration notes from the source diagram</text>
+<text x="75" y="1271" class="small">• DI1–DI4 and DO1–DO4 are factory active-low; their functions and active polarity can be changed.</text>
+<text x="75" y="1301" class="small">• P-100–P-103 configure DI1–DI4.  P-108–P-111 configure DO1–DO4.</text>
+<text x="75" y="1331" class="small">English redraw of the supplied diagram. Verify the exact drive and encoder model pinout before making connections.</text>
+</svg>
