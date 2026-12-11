@@ -12,8 +12,8 @@ namespace Air_Hockey_Control
     {
         const double HomeX = 0;                      // home head x in inches
         const double HomeY = 20;                     // home head y in inches (middle of the table area)
-        const double Step = 1;                       // check the path every 0.25 in
-        const double MaxStep = 1000.0;                 // never move the head more than 10 in per tick
+        const double Step = 0.1;                      // validate the path every 0.1 in
+        const double MaxStep = 0.1;                   // advance the drawing target at most 0.1 in per move
         const double JogDegrees = 1.0;               // how far each jog button moves a motor
         const double StraightDeg = 90;               // an arm pointing straight out from the base reads as 0
         const bool ShowDebug = false;                // true = show a tick counter in the status label
@@ -42,9 +42,10 @@ namespace Air_Hockey_Control
             ConnectButton.Text = "Connect to PIC";   // button caption
             SendCheckBox.Text = "Send moves to PIC"; // box caption
             SendCheckBox.Checked = false;            // always starts OFF for safety
-            FeedUpDown.Minimum = 60;                 // slowest speed the PIC can make, degrees per second
-            FeedUpDown.Maximum = 250000;             // fastest speed allowed
-            FeedUpDown.Value = 125000;                  // gentle start (about 50 rpm)
+            FeedUpDown.Minimum = 1;                  // degrees per second
+            FeedUpDown.Maximum = 210;                // 35 motor rpm maximum (210 degrees per second)
+            FeedUpDown.Increment = 1;
+            FeedUpDown.Value = 210;                  // start at 35 motor rpm
 
             pose = FiveBar.Solve(HomeX, HomeY);      // work out the home pose
             ShowAngles();                            // show it on the labels and sliders
@@ -392,6 +393,7 @@ namespace Air_Hockey_Control
     {
         public const double PulsesPerRev = 10000.0;                 // drive pulses per motor turn (set in the drive, confirm with the turn test)
         const double PulsesPerDeg = PulsesPerRev / 360.0;          // pulses for one degree
+        const double MaxFeedDegPerSec = 1000.0;                     // hard software cap: 35 motor rpm
         public int LeftSign = 1;                                   // set to -1 if the left motor turns the wrong way
         public int RightSign = 1;                                  // set to -1 if the right motor turns the wrong way
         public string LastError = "";                              // newest error text from the PIC
@@ -541,7 +543,7 @@ namespace Air_Hockey_Control
             if (d > busyDeadline) busyDeadline = d;                // keep the latest
         }
 
-        const double FastAboveHz = 250000.0;                        // above this pulse rate, use the fast burst instead of the timed mode
+        const double FastAboveHz = 5000.0;                         // use bounded burst mode above the timer mode's 5 kHz step
 
         void SendBurst(int dl, int dr, double hz)                  // one packet, both axes, as fast as the delay allows
         {
@@ -554,8 +556,15 @@ namespace Air_Hockey_Control
             ExpectBusy(Math.Max(Math.Abs(dl), Math.Abs(dr)));      // total time = the longer axis
         }
 
+        double ClampFeed(double feedDegPerSec)
+        {
+            if (double.IsNaN(feedDegPerSec) || double.IsInfinity(feedDegPerSec) || feedDegPerSec <= 0)
+                throw new ArgumentOutOfRangeException(nameof(feedDegPerSec), "Feed must be a positive number.");
+            return Math.Min(feedDegPerSec, MaxFeedDegPerSec);
+        }
         public void MoveTo(double leftDeg, double rightDeg, double feed)   // go to these joint angles (feed = degrees per second)
         {
+            feed = ClampFeed(feed);
             double hz = feed * PulsesPerDeg;                       // pulses per second wanted
             int tl = (int)Math.Round((leftDeg - refLeft) * PulsesPerDeg) * LeftSign;     // left target in pulses
             int tr = (int)Math.Round((rightDeg - refRight) * PulsesPerDeg) * RightSign;  // right target in pulses
@@ -575,6 +584,7 @@ namespace Air_Hockey_Control
 
         public void MoveAxisDegrees(int axis, double deg, double feed)   // test move: one motor, relative degrees
         {
+            feed = ClampFeed(feed);
             double hz = feed * PulsesPerDeg;                       // pulses per second wanted
             int pulses = (int)Math.Round(deg * PulsesPerDeg);      // degrees to pulses
             pulses = Math.Max(-32767, Math.Min(32767, pulses));    // keep inside 16 bits
@@ -603,4 +613,4 @@ namespace Air_Hockey_Control
             port = null;                                           // not connected now
         }
     }
-}sasd
+}
