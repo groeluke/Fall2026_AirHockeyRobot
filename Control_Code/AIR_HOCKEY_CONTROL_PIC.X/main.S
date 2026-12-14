@@ -2,7 +2,7 @@
     ; RCET 5th Semester Project - Air Hockey Robot
     ; PIC16F883: UART in, step and direction pulses out for two servo drives
     ; Linker code = -Wl,-presetVect=0000h,-pisrVect=0004h,-pcode=0008h
-    ;
+    ; GitHub Link : https://github.com/groeluke/Fall2026_AirHockeyRobot
 
 ; PIC16F883 Configuration Bit Settings
 ; CONFIG1
