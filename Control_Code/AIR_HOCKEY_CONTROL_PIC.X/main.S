@@ -22,7 +22,6 @@
 
 #include <xc.inc>
 
-
 ; ======================================================================
 ; PACKETS (every packet is: '$', command letter, length, then data bytes)
 ;   Identify  24 49 00                    reply 24 49 02 33 75
@@ -34,9 +33,11 @@
 ;                                         no Stop while it runs
 ;                                         replies 24 44 01 00 and 24 44 01 01 when finished
 ;   Stop      24 58 00                    stops the timer mode moves, no reply
+;   Servo     24 53 01 N                  N = 1 servo drives ON (RB4 high), N = 0 OFF (RB4 low), no reply
 ;   Errors    24 45 02 06 01 busy      24 45 02 06 02 bad value
 ;             24 45 02 01 00 framing   24 45 02 02 00 overrun
 ; PINS: RB0 left pulse, RB1 left direction, RB2 right pulse, RB3 right direction
+;       RB4 servo enable (through a transistor to the drives' SON input, low at reset = drives off)
 ; SERIAL: about 115200 baud (113636 with the 20 MHz crystal), 8N1
 ; ======================================================================
 
@@ -58,6 +59,7 @@ LEFT_PULSE_BIT      EQU 0       ;RB0
 LEFT_DIR_BIT        EQU 1       ;RB1
 RIGHT_PULSE_BIT     EQU 2       ;RB2
 RIGHT_DIR_BIT       EQU 3       ;RB3
+SERVO_BIT           EQU 4       ;RB4 servo enable (high = drives on)
 LEFT_PULSE_MASK     EQU 0b00000001  ;only the left pulse pin
 RIGHT_PULSE_MASK    EQU 0b00000100  ;only the right pulse pin
 BOTH_PULSE_MASK     EQU 0b00000101  ;both pulse pins
@@ -69,6 +71,7 @@ CMD_MOVE            EQU 0x4D    ;'M'
 CMD_RATE            EQU 0x52    ;'R'
 CMD_BURST           EQU 0x42    ;'B'
 CMD_STOP            EQU 0x58    ;'X'
+CMD_SERVO           EQU 0x53    ;'S' servo drives on/off
 REPLY_DONE_LETTER   EQU 0x44    ;'D'
 REPLY_ERROR_LETTER  EQU 0x45    ;'E'
 ID_BYTE_A           EQU 0x33    ;identity answer, first byte
@@ -316,6 +319,10 @@ StateCommand:
     BTFSC   STATUS,ZERO_BIT
     GOTO    CommandOk
     MOVF    rx_command,W
+    XORLW   CMD_SERVO
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CommandOk
+    MOVF    rx_command,W
     XORLW   CMD_STOP
     BTFSS   STATUS,ZERO_BIT
     GOTO    ResetParser             ;unknown command, start over
@@ -339,6 +346,10 @@ StateLength:
     XORLW   CMD_BURST
     BTFSC   STATUS,ZERO_BIT
     GOTO    CheckLengthBurst
+    MOVF    rx_command,W
+    XORLW   CMD_SERVO
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    CheckLengthRate         ;servo packet has 1 data byte, like rate
     MOVF    rx_length,F             ;identify and stop need length 0
     BTFSS   STATUS,ZERO_BIT
     GOTO    ResetParser             ;wrong length
@@ -397,6 +408,10 @@ Dispatch:                           ;a whole packet has arrived
     XORLW   CMD_BURST
     BTFSC   STATUS,ZERO_BIT
     GOTO    DoBurstMove
+    MOVF    rx_command,W
+    XORLW   CMD_SERVO
+    BTFSC   STATUS,ZERO_BIT
+    GOTO    DoServo
     GOTO    DoMove                  ;must be a move
 
 ResetParser:
@@ -439,6 +454,17 @@ DoStop:
     BCF     port_shadow,RIGHT_PULSE_BIT
     MOVF    port_shadow,W
     MOVWF   PORTB                   ;put that on the pins
+    BSF     INTCON,GLOBAL_INT_BIT   ;interrupts back on
+    RETURN
+
+DoServo:                            ;data byte 0 = 1 on, 0 off (rate_value is the first data byte)
+    CALL    InterruptsOff
+    BCF     port_shadow,SERVO_BIT   ;assume off
+    MOVF    rate_value,F
+    BTFSS   STATUS,ZERO_BIT
+    BSF     port_shadow,SERVO_BIT   ;not zero: on
+    MOVF    port_shadow,W
+    MOVWF   PORTB                   ;put it on the pin
     BSF     INTCON,GLOBAL_INT_BIT   ;interrupts back on
     RETURN
 
