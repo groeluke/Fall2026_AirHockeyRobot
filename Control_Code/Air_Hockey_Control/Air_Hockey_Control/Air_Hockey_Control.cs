@@ -12,8 +12,8 @@ namespace Air_Hockey_Control
     {
         const double HomeX = 0;                      // home head x in inches
         const double HomeY = 20;                     // home head y in inches (middle of the table area)
-        const double Step = 0.1;                      // validate the path every 0.1 in
-        const double MaxStep = 0.1;                   // advance the drawing target at most 0.1 in per move
+        const double Step = 0.25;                      // validate the path every 0.25 in
+        const double MaxStep = 1.0;                   // advance the drawing target at most 0.1 in per move
         const double JogDegrees = 1.0;               // how far each jog button moves a motor
         const double StraightDeg = 90;               // an arm pointing straight out from the base reads as 0
         const bool ShowDebug = false;                // true = show a tick counter in the status label
